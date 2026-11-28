@@ -133,12 +133,14 @@ namespace L4D2ModManager
         private void ShowFirstRunNotice()
         {
             if (_settings == null || _settings.FirstRunShown) return;
-            _settings.FirstRunShown = true;
-            _settings.Save();
 
             var v = Assembly.GetExecutingAssembly().GetName().Version;
             string version = "v" + (v == null ? "1.0.0" : $"{v.Major}.{v.Minor}.{v.Build}");
             FirstRunDialog.Show(this, version, AppPaths.DataDir);
+
+            // 关掉提示后再记标记，中途异常下次还能看到
+            _settings.FirstRunShown = true;
+            _settings.Save();
         }
 
         private void OnClosing(object sender, CancelEventArgs e)
