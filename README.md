@@ -19,6 +19,11 @@
 
 ---
 
+## 说明
+
+- **运行环境**：需要 [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)（x64）。程序只有一个 exe、不需要安装；如果双击提示缺少 .NET 框架，装上运行时再打开即可。
+- **图标来源**：程序图标取自游戏《开放空间》（OF）角色「兔」的表情包，版权归原版权方与原作者所有，此处仅作个人、非商业用途；本项目与游戏官方无关，如有侵权请联系删除。
+
 ## 简介
 
 L4D2 的 mod 一多，`left4dead2\addons` 和 `addons\workshop` 就会变成几百个文件名全是数字的 vpk：不知道哪个是地图、哪个是角色皮肤，想关掉一个还得进游戏翻半天。
@@ -69,7 +74,7 @@ L4D2 的 mod 一多，`left4dead2\addons` 和 `addons\workshop` 就会变成几�
 
 - 内置 cfg 编辑器：列出 `left4dead2\cfg` 下的配置文件，保留原编码（UTF-8 / GBK / BOM），保存前备份
 - 日间 / 夜间主题，设置自动保存
-- 自定义背景图：可调模糊度与透明度，滑块会同步调整内容遮罩，保证列表文字始终可读
+- 自定义背景图：可调模糊度与透明度，滑块会同步调整内容遮罩，换成角色皮肤壁纸也不影响文字可读
 
 ## 截图
 
@@ -80,6 +85,10 @@ L4D2 的 mod 一多，`left4dead2\addons` 和 `addons\workshop` 就会变成几�
 | 创意工坊 | 配置 |
 | --- | --- |
 | ![创意工坊](screenshots/workshop.png) | ![配置](screenshots/cfg.png) |
+
+**关于页 · 自定义背景**：换成角色皮肤壁纸也照样能读，滑块会同步压暗内容区。
+
+![关于](screenshots/about.png)
 
 ## 下载与运行
 
@@ -175,7 +184,7 @@ dotnet publish -c Release -r win-x64 --self-contained false `
 **Q：支持正版以外的版本吗？**
 只按标准 Steam 目录结构（`steamapps\common\Left 4 Dead 2`）工作，其他版本未测试。
 
-## 说明
+## 免责声明
 
 - 与 Valve、Steam 无关，使用第三方插件与 `-insecure` 的风险由使用者自行承担
 - 工坊内容版权归原作者所有，本工具只做本地管理与下载
