@@ -92,7 +92,7 @@ L4D2 的 mod 一多，`left4dead2\addons` 和 `addons\workshop` 就会变成几�
 
 ## 下载与运行
 
-1. 到 [Releases](https://github.com/SakuraAzusa/L4D2-Mod-Manager/releases) 下载 `L4D2 Mod Manager.exe`
+1. 到 [Releases](https://github.com/SakuraAzusa/L4D2-Mod-Manager/releases) 下载 `L4D2-Mod-Manager.exe`
 2. 双击运行，不需要安装
 3. 需要 [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)；如果双击提示缺少框架，装一次即可
 
