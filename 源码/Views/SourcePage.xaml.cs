@@ -34,7 +34,12 @@ namespace L4D2ModManager.Views
         public SourcePage()
         {
             InitializeComponent();
-            PluginList.ItemsSource = _plugins;
+
+            // 按导入包分组：组头是包名，组内是明细插件
+            var pluginView = CollectionViewSource.GetDefaultView(_plugins);
+            pluginView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(PluginItem.PackName)));
+            PluginList.ItemsSource = pluginView;
+
             NavList.ItemsSource = _nav;
 
             _nav.Add(new SourceNav { Key = "plugins", Title = "外部插件" });
@@ -168,9 +173,32 @@ namespace L4D2ModManager.Views
         public void RefreshPlugins()
         {
             var scan = PluginService.Scan(_gamePath);
+            var records = PluginManifest.Load();
+            var byFileName = PluginManifest.BuildPluginIndex(records);
+
+            var order = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var installed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < records.Count; i++)
+            {
+                order[records[i].Name] = i;
+                installed[records[i].Name] = records[i].InstalledText;
+            }
+
+            var ordered = scan.Plugins
+                .Select(p =>
+                {
+                    string pack = byFileName.TryGetValue(p.FileName, out var n) ? n : PluginItem.UnpackedName;
+                    p.PackName = pack;
+                    p.PackOrder = order.TryGetValue(pack, out var idx) ? idx : 999;
+                    p.PackInstalledText = installed.TryGetValue(pack, out var t) ? t : "";
+                    return p;
+                })
+                .OrderBy(p => p.PackOrder)
+                .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
             _plugins.Clear();
-            foreach (var p in scan.Plugins.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
-                _plugins.Add(p);
+            foreach (var p in ordered) _plugins.Add(p);
 
             CountOf("plugins").Count = _plugins.Count;
             PluginEmpty.Visibility = _plugins.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -180,7 +208,77 @@ namespace L4D2ModManager.Views
             else if (!scan.SourceModInstalled)
                 PlatformText.Text = "未检测到 SourceMod。导入插件包会自动装上平台。";
             else
-                PlatformText.Text = "SourceMod 已安装" + (scan.MetaModInstalled ? " · MetaMod 已安装" : "");
+            {
+                string extra = "";
+                if (_plugins.Count > 0)
+                {
+                    int packs = RecordedPackCount();
+                    extra = packs > 0
+                        ? $" · {_plugins.Count} 个插件 / {packs} 个包"
+                        : $" · {_plugins.Count} 个插件（没有安装记录）";
+                }
+                PlatformText.Text = "SourceMod 已安装" + (scan.MetaModInstalled ? " · MetaMod 已安装" : "") + extra;
+            }
+        }
+
+        private int RecordedPackCount() =>
+            _plugins.Where(p => p.PackOrder != 999)
+                    .Select(p => p.PackName)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Count();
+
+        /// <summary>整包移除：把该包装进来的文件移到 backup，恢复时搬回来即可。</summary>
+        private void OnRemovePack(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(_gamePath)) return;
+            if ((sender as FrameworkElement)?.DataContext is not CollectionViewGroup group) return;
+            string packName = group.Name as string;
+            if (string.IsNullOrEmpty(packName)) return;
+
+            var record = PluginManifest.Load()
+                .FirstOrDefault(r => string.Equals(r.Name, packName, StringComparison.OrdinalIgnoreCase));
+            var members = _plugins
+                .Where(p => string.Equals(p.PackName, packName, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (record == null && members.Count == 0) return;
+
+            string desc = record != null
+                ? $"这个包装进来的 {record.Files.Count} 个文件会移到 backup\\plugin_removed_…，可手动恢复。"
+                : $"这 {members.Count} 个插件没有安装记录（旧版本导入或手动放的），会一起移到 backup\\plugin_removed_…，可手动恢复。";
+
+            var confirm = MessageBox.Show(Window.GetWindow(this),
+                $"移除「{packName}」？\n\n{desc}\n\n" +
+                "只动这些文件；其他包或你手动放的插件不受影响。",
+                record != null ? "移除插件包" : "移除未归类插件",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            try
+            {
+                var result = record != null
+                    ? PluginManifest.Remove(record, _gamePath)
+                    : PluginManifest.RemovePlugins(_gamePath, members.Select(p => p.FileName));
+
+                RefreshPlugins();
+                RefreshLaunchState();
+
+                string detail = $"已移除 {result.Moved} 个文件。";
+                if (result.Shared > 0) detail += $"\n{result.Shared} 个文件被其他包共用，已保留。";
+                if (result.Missing > 0) detail += $"\n{result.Missing} 个文件本来就不在了。";
+                if (!string.IsNullOrEmpty(result.BackupDir)) detail += $"\n\n备份位置：\n{result.BackupDir}";
+
+                ImportState.Visibility = Visibility.Visible;
+                ImportState.Text = $"已移除「{packName}」，移动 {result.Moved} 个文件" +
+                                   (result.Shared > 0 ? $"，保留 {result.Shared} 个共用文件" : "");
+
+                MessageBox.Show(Window.GetWindow(this), detail, "移除完成",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(Window.GetWindow(this), "移除失败：\n" + ex.Message, "移除插件包",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private void OnRefreshPlugins(object sender, RoutedEventArgs e) => RefreshPlugins();
@@ -209,6 +307,34 @@ namespace L4D2ModManager.Views
             _syncing = true;
             plugin.Enabled = !plugin.Enabled;
             _syncing = false;
+        }
+
+        /// <summary>单条移除一个插件文件，不管它属于哪个包。</summary>
+        private void OnRemovePlugin(object sender, RoutedEventArgs e)
+        {
+            if (string.IsNullOrWhiteSpace(_gamePath)) return;
+            if ((sender as FrameworkElement)?.DataContext is not PluginItem plugin) return;
+
+            var confirm = MessageBox.Show(Window.GetWindow(this),
+                $"移除插件「{plugin.Name}」？\n\n" +
+                "文件会移到管理器 backup\\plugin_removed_…，想恢复时搬回 plugins 即可。",
+                "移除插件", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            try
+            {
+                string dest = PluginManifest.RemovePlugin(_gamePath, plugin.FileName);
+                RefreshPlugins();
+                ImportState.Visibility = Visibility.Visible;
+                ImportState.Text = dest == null
+                    ? "文件已经不在 plugins 里了"
+                    : "已移除：" + plugin.Name;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(Window.GetWindow(this), "移除失败：\n" + ex.Message, "移除插件",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private void OnOpenPluginsDir(object sender, RoutedEventArgs e)

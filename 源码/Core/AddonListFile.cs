@@ -204,5 +204,16 @@ namespace L4D2ModManager.Core
             int n = Entries.RemoveAll(e => !File.Exists(e.FullPath));
             return n;
         }
+
+        /// <summary>删除某个 mod 在 addonlist.txt 里的记录（无论启停状态）。</summary>
+        public int Remove(ModItem mod)
+        {
+            if (mod == null) return 0;
+            string key = Normalize(mod.AddonListKey);
+            return Entries.RemoveAll(e =>
+                (key.Length > 0 && string.Equals(Normalize(e.Key), key, StringComparison.OrdinalIgnoreCase)) ||
+                (e.IsWorkshop == mod.IsWorkshop &&
+                 string.Equals(e.FileName, mod.FileName, StringComparison.OrdinalIgnoreCase)));
+        }
     }
 }

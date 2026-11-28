@@ -643,6 +643,45 @@ namespace L4D2ModManager
             if (ModList.SelectedItem is ModItem m) m.Enabled = false;
         }
 
+        private void OnDeleteMod(object sender, RoutedEventArgs e)
+        {
+            if (ModList.SelectedItem is not ModItem m)
+            {
+                MessageBox.Show(this, "先在列表里选中一个 mod。", "删除 mod");
+                return;
+            }
+            if (_addonList == null) return;
+
+            var confirm = MessageBox.Show(this,
+                $"删除「{m.DisplayName}」？\n\n" +
+                $"文件：{m.FullPath}\n来源：{m.SourceText}\n\n" +
+                "vpk 和同名预览图会移到管理器 backup\\mod_removed_…（可恢复），" +
+                "addonlist.txt 里的记录也会删掉（删前自动备份）。" +
+                (m.IsWorkshop
+                    ? "\n\n这是工坊目录里的文件；只要 Steam 还订阅着，启动游戏时可能重新下载回来。"
+                    : ""),
+                "删除 mod", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            try
+            {
+                var result = ModFileService.Remove(_gamePath, m);
+                int listed = _addonList.Remove(m);
+                if (listed > 0) _addonList.Save(true);
+
+                StatusText.Text = result.Moved.Count > 0
+                    ? $"已删除 {m.DisplayName}（{result.Moved.Count} 个文件移到 backup）"
+                    : $"没能删除 {m.DisplayName}，文件可能被游戏占用";
+
+                _ = ReloadAsync();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "删除失败：\n" + ex.Message, "删除 mod",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
         // ================= 外观（主题 / 背景） =================
 
         private void OnAppearance(object sender, RoutedEventArgs e)

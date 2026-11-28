@@ -16,6 +16,13 @@ namespace L4D2ModManager.Core
         public string FileName { get; set; }
         public string FullPath { get; set; }
         public long SizeBytes { get; set; }
+
+        /// <summary>来自哪个导入包；找不到记录时为「未归类」。</summary>
+        public string PackName { get; set; } = UnpackedName;
+        public int PackOrder { get; set; } = 999;
+        public string PackInstalledText { get; set; } = "";
+
+        public const string UnpackedName = "未归类";
         public bool Enabled
         {
             get => _enabled;
@@ -329,7 +336,10 @@ namespace L4D2ModManager.Core
             {
                 log?.Invoke("正在安装：" + pack.Name + "（" + pack.Files + " 个文件）");
                 string tag = SafeFolderName(pack.Name);
-                CopyTree(pack.SourceDir, gameL4d2, Path.Combine(backupDir, tag), result);
+                var written = CopyTree(pack.SourceDir, gameL4d2, Path.Combine(backupDir, tag), result);
+
+                // 记下这个包装了哪些文件：来源页按包分组、以及整包移除都靠它
+                PluginManifest.Record(pack.Name, written);
                 result.Packs++;
             }
 
@@ -382,8 +392,10 @@ namespace L4D2ModManager.Core
             return s.Length <= n ? s : s.Substring(s.Length - n);
         }
 
-        private static void CopyTree(string src, string dst, string backupDir, PluginImportResult result)
+        /// <summary>复制一棵目录树，返回相对 dst 的文件路径（用于安装记录）。</summary>
+        private static List<string> CopyTree(string src, string dst, string backupDir, PluginImportResult result)
         {
+            var written = new List<string>();
             foreach (var file in Directory.GetFiles(src, "*", SearchOption.AllDirectories))
             {
                 string rel = Path.GetRelativePath(src, file);
@@ -404,7 +416,9 @@ namespace L4D2ModManager.Core
 
                 File.Copy(file, target, true);
                 result.Files++;
+                written.Add(rel);
             }
+            return written;
         }
     }
 }

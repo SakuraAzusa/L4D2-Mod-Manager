@@ -8,7 +8,7 @@
 
 扫描本地 addons 与创意工坊 VPK，看预览、分类、勾选启停；顺手管 SourceMod 插件、浏览下载工坊内容、编辑 cfg。
 
-![version](https://img.shields.io/badge/version-v1.0.15-c0392b)
+![version](https://img.shields.io/badge/version-v1.0.16-c0392b)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-2f80ed)
 ![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)
 ![license](https://img.shields.io/badge/license-MIT-2ea44f)
@@ -32,7 +32,7 @@ L4D2 的 mod 一多，`left4dead2\addons` 和 `addons\workshop` 就会变成几�
 
 - 单文件绿色程序，不写注册表，配置跟着游戏目录走
 - 所有写操作先备份，改坏了能找回
-- 不修改、不删除任何 mod 文件，只改 `addonlist.txt` 与 `cfg`
+- 不直接销毁文件：删除 mod、移除插件都只是移到 `backup`，随时能搬回去
 
 ## 功能
 
@@ -45,6 +45,7 @@ L4D2 的 mod 一多，`left4dead2\addons` 和 `addons\workshop` 就会变成几�
 - 关键字搜索、分类筛选、导出 CSV
 - 失效条目检测：`addonlist.txt` 里有记录但文件已不在的，一键清掉
 - 脚本入口冲突提示：多个 vscript 插件都带 `director_base_addon.nut` 时给出警告
+- **删除 mod**：选中后一键删除，vpk 和同名预览图移到 `backup\mod_removed_…`，同时清掉 `addonlist.txt` 里的记录
 
 ### 仅本地读取
 
@@ -59,7 +60,8 @@ L4D2 的 mod 一多，`left4dead2\addons` 和 `addons\workshop` 就会变成几�
 ### 来源：本机已有的东西
 
 - **外部插件**：扫描 SourceMod 的 `plugins` 与 `plugins/disabled`，勾选即启停；显示 SourceMod / MetaMod 是否装好
-- **导入插件包**：支持 7z / zip（含加密包），也可以直接选解压好的文件夹；整合包里如果是多个独立子包（JSGME 的 `JS-MODS` 那种），会列出来让你勾选，默认只勾插件平台
+- **按包分组**：导入过的插件以包名为主、插件明细为副折叠展示；组头「移除」整包回滚，每行的 ✕ 只移一个插件
+- **导入插件包**：支持 7z / zip（含加密包），也可以直接选解压好的文件夹；整合包里如果是多个独立子包（JSGME 的 `JS-MODS` 那种），会列出来让你勾选，默认只勾插件平台；装完记下每个包写过哪些文件，用来分组和整包移除
 - **启动项**：读取 Steam `localconfig.vdf`，一键给 L4D2 加/去 `-insecure`；Steam 运行时拒绝写入，避免被覆盖
 - **本地 addons / 本地工坊**：与 Mods 页同一套列样式，直接在这页看本机已有的 mod 并启停
 
@@ -185,7 +187,7 @@ dotnet publish -c Release -r win-x64 --self-contained false `
 部分物品没有公开直链，需要 SteamCMD 兜底；先点「准备 SteamCMD」，再重试下载。网络不通时也可能失败。
 
 **Q：整合插件包导进去，是不是所有可选插件都会开？**
-不会。压缩包里有几个独立子包就会列几个（例如 `JS-MODS` 里的 `插件平台`、`选-…`、`修正-…`），默认只勾插件平台，其余自己选。装多了想关掉，在 来源 页取消勾选就行——只是把 `.smx` 移到 `plugins/disabled`，不删文件。
+不会。压缩包里有几个独立子包就会列几个（例如 `JS-MODS` 里的 `插件平台`、`选-…`、`修正-…`），默认只勾插件平台，其余自己选。装多了想关掉，在 来源 页取消勾选就行——只是把 `.smx` 移到 `plugins/disabled`，不删文件。整包不想要了，点组头的「移除」，这个包装过的文件会一起进 `backup\plugin_removed_…`。
 
 **Q：支持正版以外的版本吗？**
 只按标准 Steam 目录结构（`steamapps\common\Left 4 Dead 2`）工作，其他版本未测试。

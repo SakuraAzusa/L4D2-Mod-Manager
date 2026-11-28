@@ -65,7 +65,8 @@
                             <TextBlock x:Name="PlatformText" Foreground="{DynamicResource BrushFaint}"
                                        FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
                             <TextBlock x:Name="ImportState" Foreground="{DynamicResource BrushAccent}"
-                                       FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                                       FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap" MaxHeight="30"
+                                       Visibility="Collapsed"/>
                         </StackPanel>
                     </DockPanel>
                 </Border>
@@ -73,12 +74,56 @@
                 <Grid Grid.Row="1" Margin="0,8,0,8">
                     <ListBox x:Name="PluginList" ScrollViewer.VerticalScrollBarVisibility="Auto"
                              BorderThickness="0" Background="Transparent">
+                        <ListBox.GroupStyle>
+                            <GroupStyle>
+                                <GroupStyle.HeaderTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{DynamicResource BrushPanel2}" CornerRadius="6"
+                                                Padding="10,6" Margin="2,10,2,4">
+                                            <DockPanel>
+                                                <Button DockPanel.Dock="Right" Click="OnRemovePack" AutomationProperties.Name="移除插件包"
+                                                        VerticalAlignment="Center" MinWidth="0" Padding="12,0"
+                                                        Height="26" FontSize="11" Margin="10,0,0,0"
+                                                        ToolTip="把这个包装进来的文件移到 backup，可恢复">
+                                                    <Button.Style>
+                                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                            <Setter Property="Content" Value="移除"/>
+                                                            <Setter Property="Foreground" Value="{DynamicResource BrushAccent}"/>
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource BrushAccent}"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Name}"
+                                                                             Value="未归类">
+                                                                    <Setter Property="Content" Value="全部移除"/>
+                                                                    <Setter Property="Margin" Value="10,0,0,0"/>
+                                                                    <Setter Property="ToolTip"
+                                                                            Value="这些插件没有安装记录（旧版本导入或手动放的），会把它们全部移到 backup"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Button.Style>
+                                                </Button>
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
+                                                               TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock FontSize="11" Margin="0,2,0,0"
+                                                               Foreground="{DynamicResource BrushFaint}">
+                                                        <Run Text="明细"/><Run Text="{Binding ItemCount, Mode=OneWay}"/><Run Text="个插件"/>
+                                                        <Run Text=" · 勾选即启停"/>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </GroupStyle.HeaderTemplate>
+                            </GroupStyle>
+                        </ListBox.GroupStyle>
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <Grid Height="26">
+                                <Grid Height="26" Margin="10,0,0,0">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <CheckBox Grid.Column="0" IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -87,6 +132,11 @@
                                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                                     <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontSize="11"
                                                Foreground="{DynamicResource BrushFaint}" VerticalAlignment="Center"/>
+                                    <Button Grid.Column="3" Content="✕" Click="OnRemovePlugin" AutomationProperties.Name="移除插件"
+                                            Width="20" MinWidth="0" Height="20" Padding="0" Margin="8,0,0,0"
+                                            FontSize="10" Background="Transparent" BorderThickness="0"
+                                            Foreground="{DynamicResource BrushFaint}"
+                                            VerticalAlignment="Center" ToolTip="移除这个插件（移到 backup）"/>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
