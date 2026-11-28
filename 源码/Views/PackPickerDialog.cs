@@ -43,7 +43,7 @@ namespace L4D2ModManager.Views
             });
             head.Children.Add(new TextBlock
             {
-                Text = "这个整合包里装的是独立的包，勾哪个装哪个。默认只勾了插件平台，带「选-」的是可选功能。",
+                Text = "这个整合包里装的是独立的包，勾哪个装哪个。默认只勾了插件平台，其余按需选择。",
                 FontSize = 11,
                 Foreground = Application.Current.TryFindResource("BrushSub") as Brush,
                 TextWrapping = TextWrapping.Wrap,

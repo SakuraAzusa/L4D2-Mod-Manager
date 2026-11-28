@@ -8,12 +8,12 @@
 
 扫描本地 addons 与创意工坊 VPK，看预览、分类、勾选启停；顺手管 SourceMod 插件、浏览下载工坊内容、编辑 cfg。
 
-![version](https://img.shields.io/badge/version-v1.0.16-c0392b)
+![version](https://img.shields.io/badge/version-v1.0.18-c0392b)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-2f80ed)
 ![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)
 ![license](https://img.shields.io/badge/license-MIT-2ea44f)
 
-[功能](#功能) · [截图](#截图) · [下载](#下载与运行) · [快速上手](#快速上手) · [数据位置](#数据存在哪) · [从源码构建](#从源码构建) · [常见问题](#常见问题)
+[功能](#功能) · [截图](#截图) · [下载](#下载与运行) · [快速上手](#快速上手) · [数据位置](#数据存在哪) · [从源码构建](#从源码构建) · [更新日志](CHANGELOG.md) · [常见问题](#常见问题)
 
 </div>
 
@@ -61,7 +61,7 @@ L4D2 的 mod 一多，`left4dead2\addons` 和 `addons\workshop` 就会变成几�
 
 - **外部插件**：扫描 SourceMod 的 `plugins` 与 `plugins/disabled`，勾选即启停；显示 SourceMod / MetaMod 是否装好
 - **按包分组**：导入过的插件以包名为主、插件明细为副折叠展示；组头「移除」整包回滚，每行的 ✕ 只移一个插件
-- **导入插件包**：支持 7z / zip（含加密包），也可以直接选解压好的文件夹；整合包里如果是多个独立子包（JSGME 的 `JS-MODS` 那种），会列出来让你勾选，默认只勾插件平台；装完记下每个包写过哪些文件，用来分组和整包移除
+- **导入插件包**：支持 7z / zip（加密包会弹窗要密码，只用于本次解压、不保存），也可以直接选解压好的文件夹；只认带 SourceMod / MetaMod 的包，纯地图或材质包会提示没找到插件包；整合包里如果是多个独立子包（JSGME 的 `JS-MODS` 那种），会列出来让你勾选，默认只勾插件平台；装完记下每个包写过哪些文件，用来分组和整包移除
 - **启动项**：读取 Steam `localconfig.vdf`，一键给 L4D2 加/去 `-insecure`；Steam 运行时拒绝写入，避免被覆盖
 - **本地 addons / 本地工坊**：与 Mods 页同一套列样式，直接在这页看本机已有的 mod 并启停
 
@@ -78,6 +78,7 @@ L4D2 的 mod 一多，`left4dead2\addons` 和 `addons\workshop` 就会变成几�
 
 - 内置 cfg 编辑器：列出 `left4dead2\cfg` 下的配置文件，保留原编码（UTF-8 / GBK / BOM），保存前备份
 - 日间 / 夜间主题，设置自动保存
+- 关于页内置更新记录：按版本列出改动，读随包内嵌的 `CHANGELOG.md`
 - 自定义背景图：可调模糊度与透明度，滑块会同步调整内容遮罩，换成角色皮肤壁纸也不影响文字可读
 
 ## 截图
@@ -143,6 +144,7 @@ dotnet publish -c Release -r win-x64 --self-contained false `
 
 ```
 ├─ L4D2 Mod Manager.exe     编译好的单文件程序
+├─ CHANGELOG.md             版本更新记录（同时内嵌在「关于」页）
 ├─ LICENSE                  MIT
 ├─ screenshots\             README 截图
 └─ 源码\
@@ -188,6 +190,12 @@ dotnet publish -c Release -r win-x64 --self-contained false `
 
 **Q：整合插件包导进去，是不是所有可选插件都会开？**
 不会。压缩包里有几个独立子包就会列几个（例如 `JS-MODS` 里的 `插件平台`、`选-…`、`修正-…`），默认只勾插件平台，其余自己选。装多了想关掉，在 来源 页取消勾选就行——只是把 `.smx` 移到 `plugins/disabled`，不删文件。整包不想要了，点组头的「移除」，这个包装过的文件会一起进 `backup\plugin_removed_…`。
+
+**Q：导入加密插件包，提示要密码？**
+在弹窗里输入压缩包密码即可，密码只用于本次解压，不会写进配置。输了不对会提示重试，点取消就放弃导入。解压支持的 7z / zip 密码由本机 7-Zip 处理，没装 7-Zip 时会提示先安装。
+
+**Q：为什么导入地图包提示「没有找到插件包」？**
+导入只认插件内容（`addons\sourcemod`、`addons\metamod`、`addons\l4dtoolz` 或 `.smx` 文件）。只有 vpk 的地图、材质、角色包请走 **Mods** 或 **创意工坊**，不要用插件包导入。
 
 **Q：支持正版以外的版本吗？**
 只按标准 Steam 目录结构（`steamapps\common\Left 4 Dead 2`）工作，其他版本未测试。

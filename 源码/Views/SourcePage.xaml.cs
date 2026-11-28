@@ -396,14 +396,28 @@ namespace L4D2ModManager.Views
                 }
                 catch (ArchivePasswordException)
                 {
-                    string input = PasswordDialog.Prompt(Window.GetWindow(this),
-                        attempt == 0 ? "该插件包需要密码" : "密码不对，再试一次");
+                    string name = Path.GetFileName(path);
+                    string input = PasswordDialog.Prompt(
+                        Window.GetWindow(this),
+                        attempt == 0 ? "输入解压密码" : "密码不对，再试一次",
+                        attempt == 0
+                            ? $"「{name}」已加密，输入密码后才能读取里面的插件包。\n密码只用于本次解压，不会保存。"
+                            : $"「{name}」用这个密码打不开，再试一次。");
                     if (input == null)
                     {
                         ImportState.Text = "已取消导入";
                         return;
                     }
                     password = input;
+                }
+                catch (NoPluginPackException)
+                {
+                    ImportState.Text = "没有找到插件包";
+                    MessageBox.Show(Window.GetWindow(this),
+                        "这个包（文件夹）里没有找到 SourceMod / MetaMod 插件内容。\n\n" +
+                        "可能只是地图、材质或普通 mod。插件包通常包含 addons\\sourcemod、addons\\metamod 或 .smx 文件。",
+                        "没有找到插件包", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
                 }
                 catch (Exception ex)
                 {

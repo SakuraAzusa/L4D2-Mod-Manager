@@ -42,11 +42,13 @@ namespace L4D2ModManager
         private System.ComponentModel.ListSortDirection _sortDir = System.ComponentModel.ListSortDirection.Ascending;
         private ScanResult _lastScan;
         private string _bgLoadedPath;
+        private string _version = "1.0.0";
 
         public MainWindow()
         {
             InitializeComponent();
             ShowVersion();
+            RenderChangelog();
             Loaded += OnLoaded;
             Closing += OnClosing;
             CfgEditor.TextChanged += (s, e) => { if (!_loading) _cfgDirty = true; };
@@ -58,10 +60,129 @@ namespace L4D2ModManager
         private void ShowVersion()
         {
             var v = Assembly.GetExecutingAssembly().GetName().Version;
-            string text = "v" + (v == null ? "1.0.0" : $"{v.Major}.{v.Minor}.{v.Build}");
+            _version = v == null ? "1.0.0" : $"{v.Major}.{v.Minor}.{v.Build}";
+            string text = "v" + _version;
             TopVersion.Text = text;
             AboutVersion.Text = "版本 " + text;
             Title = "L4D2 Mod Manager " + text;
+        }
+
+        /// <summary>「关于」页的更新记录：读内嵌的 CHANGELOG.md，按版本生成卡片。</summary>
+        private void RenderChangelog()
+        {
+            ChangelogHost.Children.Clear();
+            var releases = Changelog.All;
+
+            if (releases.Count == 0)
+            {
+                var empty = new TextBlock { Text = "没有找到更新记录。", FontSize = 11 };
+                empty.SetResourceReference(TextBlock.ForegroundProperty, "BrushFaint");
+                ChangelogHost.Children.Add(empty);
+                return;
+            }
+
+            foreach (var release in releases)
+                ChangelogHost.Children.Add(BuildReleaseCard(release));
+        }
+
+        private Border BuildReleaseCard(ChangelogRelease release)
+        {
+            var body = new StackPanel();
+
+            var header = new Grid();
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var title = new TextBlock
+            {
+                Text = "v" + release.Version,
+                FontSize = 13,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            title.SetResourceReference(TextBlock.ForegroundProperty, "BrushText");
+            header.Children.Add(title);
+
+            var date = new TextBlock
+            {
+                Text = release.Date,
+                FontSize = 11,
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            date.SetResourceReference(TextBlock.ForegroundProperty, "BrushFaint");
+            Grid.SetColumn(date, 1);
+            header.Children.Add(date);
+
+            if (string.Equals(release.Version, _version, StringComparison.OrdinalIgnoreCase))
+            {
+                var badgeText = new TextBlock { Text = "当前版本", FontSize = 10 };
+                badgeText.SetResourceReference(TextBlock.ForegroundProperty, "BrushAccent");
+
+                var badge = new Border
+                {
+                    Child = badgeText,
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(7, 1, 7, 2),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                badge.SetResourceReference(Border.BackgroundProperty, "BrushAccentSoft");
+                Grid.SetColumn(badge, 3);
+                header.Children.Add(badge);
+            }
+
+            body.Children.Add(header);
+
+            foreach (var group in release.Groups)
+            {
+                var name = new TextBlock
+                {
+                    Text = group.Name,
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Margin = new Thickness(0, 10, 0, 4)
+                };
+                name.SetResourceReference(TextBlock.ForegroundProperty, "BrushSub");
+                body.Children.Add(name);
+
+                foreach (string item in group.Items)
+                {
+                    var row = new Grid { Margin = new Thickness(0, 0, 0, 3) };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                    var dot = new TextBlock { Text = "•", FontSize = 12, Margin = new Thickness(0, 0, 6, 0) };
+                    dot.SetResourceReference(TextBlock.ForegroundProperty, "BrushFaint");
+                    row.Children.Add(dot);
+
+                    var text = new TextBlock
+                    {
+                        Text = item.Replace("`", ""),
+                        FontSize = 12,
+                        TextWrapping = TextWrapping.Wrap,
+                        LineHeight = 19
+                    };
+                    text.SetResourceReference(TextBlock.ForegroundProperty, "BrushSub");
+                    Grid.SetColumn(text, 1);
+                    row.Children.Add(text);
+
+                    body.Children.Add(row);
+                }
+            }
+
+            var card = new Border
+            {
+                Child = body,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(14, 12, 14, 13),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            card.SetResourceReference(Border.BackgroundProperty, "BrushPanel2");
+            card.SetResourceReference(Border.BorderBrushProperty, "BrushBorder");
+            return card;
         }
 
         private async void OnLoaded(object sender, RoutedEventArgs e)

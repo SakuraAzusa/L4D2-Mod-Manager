@@ -77,6 +77,8 @@ namespace L4D2ModManager.Core
     {
         public string RootPath { get; set; }
         public bool Temporary { get; set; }
+        /// <summary>压缩包名或文件夹名，包内容直接在根目录时拿来当显示名。</summary>
+        public string DisplayName { get; set; }
         public List<PluginPack> Packs { get; } = new List<PluginPack>();
 
         public void Dispose()
@@ -89,6 +91,11 @@ namespace L4D2ModManager.Core
     public sealed class ArchivePasswordException : Exception
     {
         public ArchivePasswordException(string message) : base(message) { }
+    }
+
+    public sealed class NoPluginPackException : Exception
+    {
+        public NoPluginPackException(string message) : base(message) { }
     }
 
     /// <summary>SourceMod 插件的读取、启停（plugins ↔ plugins/disabled）与插件包导入。</summary>
@@ -186,12 +193,18 @@ namespace L4D2ModManager.Core
         /// <summary>
         /// 打开插件包：可以是 7z / zip，也可以是已经解压好的文件夹。
         /// 压缩包会解到临时目录，调用方用完要 Dispose。
+        /// 加密包在没给密码或密码不对时抛 <see cref="ArchivePasswordException"/>，由界面弹窗重试。
         /// </summary>
         public static PluginPackSet Open(string path, string password, Action<string> log = null)
         {
             if (Directory.Exists(path))
             {
-                var set = new PluginPackSet { RootPath = path, Temporary = false };
+                var set = new PluginPackSet
+                {
+                    RootPath = path,
+                    Temporary = false,
+                    DisplayName = new DirectoryInfo(path).Name
+                };
                 FillPacks(set);
                 return set;
             }
@@ -203,30 +216,47 @@ namespace L4D2ModManager.Core
             try
             {
                 string ext = Path.GetExtension(path).ToLowerInvariant();
-                if (ext == ".7z")
+                string pwd = string.IsNullOrEmpty(password) ? null : password;
+
+                if (ext != ".7z" && ext != ".zip")
+                    throw new InvalidOperationException("只支持 .7z / .zip，或直接选择解压后的文件夹。");
+
+                string sevenZip = Find7z();
+                if (sevenZip != null)
                 {
-                    string sevenZip = Find7z() ?? throw new InvalidOperationException(
-                        "没有找到 7z.exe。请安装 7-Zip，或把压缩包解压后改用「导入文件夹」。");
-                    Extract7z(sevenZip, path, temp, password, log);
+                    // 先确认是不是加密包，避免 7z 在控制台等密码输入把界面卡死
+                    if (pwd == null && ArchiveNeedsPassword(sevenZip, path, log))
+                        throw new ArchivePasswordException("压缩包已加密，需要密码。");
+                    Extract7z(sevenZip, path, temp, pwd, log);
                 }
                 else if (ext == ".zip")
                 {
+                    if (pwd != null)
+                        throw new InvalidOperationException(
+                            "系统解压不支持带密码的 zip。请安装 7-Zip 后重试，或解压后用「导入文件夹」。");
                     log?.Invoke("正在解压 zip…");
                     try
                     {
                         ZipFile.ExtractToDirectory(path, temp);
                     }
-                    catch (InvalidDataException)
+                    catch (Exception ex) when (ex is InvalidDataException || ex is NotSupportedException || ex is IOException)
                     {
-                        throw new ArchivePasswordException("这个 zip 有密码或格式不受支持，请解压后用「导入文件夹」。");
+                        throw new InvalidOperationException(
+                            "这个 zip 有密码或格式不受支持。请安装 7-Zip，或解压后用「导入文件夹」。", ex);
                     }
                 }
                 else
                 {
-                    throw new InvalidOperationException("只支持 .7z / .zip，或直接选择解压后的文件夹。");
+                    throw new InvalidOperationException(
+                        "没有找到 7z.exe。请安装 7-Zip，或把压缩包解压后改用「导入文件夹」。");
                 }
 
-                var set = new PluginPackSet { RootPath = temp, Temporary = true };
+                var set = new PluginPackSet
+                {
+                    RootPath = temp,
+                    Temporary = true,
+                    DisplayName = Path.GetFileNameWithoutExtension(path)
+                };
                 FillPacks(set);
                 return set;
             }
@@ -237,19 +267,21 @@ namespace L4D2ModManager.Core
             }
         }
 
-        /// <summary>找出包内所有可安装单元；多包（JSGME 的 JS-MODS 那种）会逐个列出。</summary>
+        /// <summary>找出包内所有可安装的插件包；多包（JSGME 的 JS-MODS 那种）会逐个列出。</summary>
         private static void FillPacks(PluginPackSet set)
         {
             var dirs = new List<string>();
             CollectPackDirs(set.RootPath, 0, dirs);
             if (dirs.Count == 0)
-                throw new InvalidOperationException(
-                    "里面没有找到 left4dead2（或 addons）目录，无法判断要装到哪里。");
+                throw new NoPluginPackException(
+                    "没有找到插件包（SourceMod / MetaMod 内容）。");
 
             foreach (var dir in dirs)
             {
                 string rel = Path.GetRelativePath(set.RootPath, dir);
-                string name = rel == "." ? new DirectoryInfo(dir).Name : rel;
+                string name = rel == "."
+                    ? (string.IsNullOrEmpty(set.DisplayName) ? new DirectoryInfo(dir).Name : set.DisplayName)
+                    : rel;
                 if (name.EndsWith("\\left4dead2", StringComparison.OrdinalIgnoreCase))
                     name = name.Substring(0, name.Length - "\\left4dead2".Length);
                 if (string.IsNullOrEmpty(name)) name = new DirectoryInfo(dir).Name;
@@ -282,13 +314,12 @@ namespace L4D2ModManager.Core
 
         private static void CollectPackDirs(string dir, int depth, List<string> found)
         {
-            if (depth > 3) return;
+            if (depth > 4) return;
 
-            if (Directory.Exists(Path.Combine(dir, "left4dead2")) ||
-                Directory.Exists(Path.Combine(dir, "addons")))
+            if (IsPluginPackRoot(dir))
             {
                 found.Add(dir);
-                return;   // 已经是一个包，不再往里找
+                return;   // 已经是一个插件包，不再往里找
             }
 
             IEnumerable<string> subs;
@@ -302,8 +333,33 @@ namespace L4D2ModManager.Core
                 if (name.Equals("backup", StringComparison.OrdinalIgnoreCase) ||
                     name.Equals("cache", StringComparison.OrdinalIgnoreCase) ||
                     name.Equals("disabled", StringComparison.OrdinalIgnoreCase)) continue;
+                // 不是插件包的 left4dead2 / addons 不用再往下翻，避免把地图、材质目录当成包
+                if (name.Equals("left4dead2", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("addons", StringComparison.OrdinalIgnoreCase)) continue;
                 CollectPackDirs(sub, depth + 1, found);
             }
+        }
+
+        /// <summary>只有带 SourceMod / MetaMod / l4dtoolz 或 smx 的目录才算插件包，普通地图、皮肤包不算。</summary>
+        private static bool IsPluginPackRoot(string dir)
+        {
+            string l4d2 = Directory.Exists(Path.Combine(dir, "left4dead2"))
+                ? Path.Combine(dir, "left4dead2")
+                : dir;
+            string addons = Path.Combine(l4d2, "addons");
+            if (!Directory.Exists(addons)) return false;
+
+            if (Directory.Exists(Path.Combine(addons, "sourcemod")) ||
+                Directory.Exists(Path.Combine(addons, "metamod")) ||
+                Directory.Exists(Path.Combine(addons, "l4dtoolz")) ||
+                File.Exists(Path.Combine(addons, "metamod.vdf")))
+                return true;
+
+            try
+            {
+                return Directory.EnumerateFiles(addons, "*.smx", SearchOption.AllDirectories).Any();
+            }
+            catch { return false; }
         }
 
         private static int CountFiles(string dir, string pattern = "*")
@@ -354,35 +410,91 @@ namespace L4D2ModManager.Core
             return name.Replace('\\', '_').Replace('/', '_');
         }
 
+        private static ProcessStartInfo New7zStartInfo(string exe) => new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+
+        /// <summary>
+        /// 解压前先问 7z 要文件列表：加密包会要求密码，zip 的条目里会带 Encrypted = +。
+        /// 标准输入必须关掉，否则 7z 会停在「Enter password」等输入，界面看起来像卡死。
+        /// </summary>
+        private static bool ArchiveNeedsPassword(string exe, string archive, Action<string> log)
+        {
+            var psi = New7zStartInfo(exe);
+            psi.ArgumentList.Add("l");
+            psi.ArgumentList.Add("-slt");
+            psi.ArgumentList.Add(archive);
+
+            log?.Invoke("正在检查压缩包…");
+            using var p = Process.Start(psi);
+            p.StandardInput.Close();
+            var stdout = p.StandardOutput.ReadToEndAsync();
+            var stderr = p.StandardError.ReadToEndAsync();
+
+            if (!p.WaitForExit(30000))
+            {
+                try { p.Kill(true); } catch { }
+                throw new InvalidOperationException("读取压缩包超时，文件可能太大或已损坏。");
+            }
+
+            string output = stdout.Result + stderr.Result;
+            if (p.ExitCode != 0)
+            {
+                string low = output.ToLowerInvariant();
+                if (low.Contains("password") || low.Contains("encrypted"))
+                    return true;
+                throw new InvalidOperationException("读不了这个压缩包（退出码 " + p.ExitCode + "）：\n" +
+                                                    Tail(output, 400));
+            }
+
+            foreach (string line in output.Split('\n'))
+                if (line.Trim().Equals("Encrypted = +", StringComparison.OrdinalIgnoreCase))
+                    return true;
+
+            return false;
+        }
+
         private static void Extract7z(string exe, string archive, string dest, string password, Action<string> log)
         {
-            var psi = new ProcessStartInfo(exe)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
+            var psi = New7zStartInfo(exe);
             psi.ArgumentList.Add("x");
             psi.ArgumentList.Add(archive);
             psi.ArgumentList.Add("-o" + dest);
             psi.ArgumentList.Add("-y");
-            psi.ArgumentList.Add("-p" + (password ?? ""));
+            if (!string.IsNullOrEmpty(password)) psi.ArgumentList.Add("-p" + password);
 
-            log?.Invoke("正在解压 7z…");
+            log?.Invoke("正在解压…");
             using var p = Process.Start(psi);
-            string output = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+            p.StandardInput.Close();
+            var stdout = p.StandardOutput.ReadToEndAsync();
+            var stderr = p.StandardError.ReadToEndAsync();
             p.WaitForExit();
 
-            if (p.ExitCode != 0)
+            string output = stdout.Result + stderr.Result;
+            if (p.ExitCode == 0) return;
+
+            string low = output.ToLowerInvariant();
+            bool passwordIssue =
+                low.Contains("wrong password") ||
+                low.Contains("can not open encrypted") ||
+                low.Contains("cannot open encrypted") ||
+                low.Contains("data error in encrypted") ||
+                low.Contains("enter password");
+
+            if (passwordIssue)
             {
-                bool pwd = output.IndexOf("Wrong password", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                           output.IndexOf("Can not open encrypted archive", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                           output.IndexOf("Data Error in encrypted file", StringComparison.OrdinalIgnoreCase) >= 0;
-                if (pwd) throw new ArchivePasswordException("压缩包密码不对，或需要密码。");
-                throw new InvalidOperationException("7z 解压失败（退出码 " + p.ExitCode + "）：\n" +
-                                                    Tail(output, 400));
+                throw new ArchivePasswordException(string.IsNullOrEmpty(password)
+                    ? "压缩包已加密，需要密码。"
+                    : "压缩包密码不对。");
             }
+
+            throw new InvalidOperationException("7z 解压失败（退出码 " + p.ExitCode + "）：\n" +
+                                                Tail(output, 400));
         }
 
         private static string Tail(string s, int n)
