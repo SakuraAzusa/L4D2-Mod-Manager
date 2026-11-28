@@ -1,0 +1,20 @@
+# 构建产物
+源码/bin/
+源码/obj/
+源码/dist/
+*.user
+*.suo
+.vs/
+
+# 主程序走 Releases，不入库
+/*.exe
+
+# 旧版本备份
+*.old_*
+*.bak_*
+*.exe.bak*
+
+# 系统文件
+Thumbs.db
+desktop.ini
+.DS_Store

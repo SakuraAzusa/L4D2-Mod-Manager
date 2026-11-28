@@ -1,0 +1,1141 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using L4D2ModManager.Core;
+using L4D2ModManager.Views;
+using Microsoft.Win32;
+
+namespace L4D2ModManager
+{
+    public partial class MainWindow : Window
+    {
+        private AppSettings _settings;
+        private string _gamePath;
+        private AddonListFile _addonList;
+        private List<ModItem> _mods = new List<ModItem>();
+        private ListCollectionView _view;
+        private CfgService _cfg;
+        private List<CfgFileItem> _cfgFiles = new List<CfgFileItem>();
+        private Encoding _cfgEncoding = new UTF8Encoding(false);
+        private bool _cfgHadBom;
+        private bool _cfgDirty;
+        private bool _bulkChange;
+        private bool _backupDone;
+        private bool _loading;
+        private bool _loadingUi;
+        private bool _syncAllCheck;
+        private bool _syncAddonsOnly;
+        private string _sourceFilter;
+        private string _sortMode = "分类";
+        private System.ComponentModel.ListSortDirection _sortDir = System.ComponentModel.ListSortDirection.Ascending;
+        private ScanResult _lastScan;
+        private string _bgLoadedPath;
+
+        public MainWindow()
+        {
+            InitializeComponent();
+            ShowVersion();
+            Loaded += OnLoaded;
+            Closing += OnClosing;
+            CfgEditor.TextChanged += (s, e) => { if (!_loading) _cfgDirty = true; };
+            SourcePage.SourceSelected += OnSourceSelected;
+            SourcePage.RescanRequested += async () => await ReloadAsync();
+            WorkshopPage.Downloaded += async (s, e) => await ReloadAsync();
+        }
+
+        private void ShowVersion()
+        {
+            var v = Assembly.GetExecutingAssembly().GetName().Version;
+            string text = "v" + (v == null ? "1.0.0" : $"{v.Major}.{v.Minor}.{v.Build}");
+            TopVersion.Text = text;
+            AboutVersion.Text = "版本 " + text;
+            Title = "L4D2 Mod Manager " + text;
+        }
+
+        private async void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            // 配置跟着游戏目录走：先定位游戏，再读那个目录里的设置
+            string located = GameLocator.Locate();
+            AppPaths.SetGameRoot(located);
+            var boot = AppSettings.Load();
+
+            string path = boot.GamePath;
+            if (!GameLocator.IsValidGamePath(path))
+                path = located;
+
+            if (!GameLocator.IsValidGamePath(path))
+            {
+                MessageBox.Show(this,
+                    "没有自动找到《Left 4 Dead 2》的安装目录，请手动选择游戏根目录（包含 left4dead2 文件夹的那一层）。",
+                    "选择游戏目录", MessageBoxButton.OK, MessageBoxImage.Information);
+                path = PickFolder("选择 Left 4 Dead 2 安装目录");
+            }
+
+            if (!GameLocator.IsValidGamePath(path))
+            {
+                _settings = boot;
+                ApplyUiSettings();
+                StatusText.Text = "未找到游戏目录，请点击左上角「游戏目录…」重新选择。";
+                return;
+            }
+
+            // 最终目录可能和自动定位的不同：优先用目标目录里已有的设置
+            if (!string.Equals(AppPaths.GameRoot ?? "", path, StringComparison.OrdinalIgnoreCase))
+            {
+                AppPaths.SetGameRoot(path);
+                _settings = File.Exists(AppPaths.SettingsFile) ? AppSettings.Load() : boot;
+            }
+            else
+            {
+                _settings = boot;
+            }
+
+            _gamePath = path;
+            _settings.GamePath = path;
+            _settings.Save();
+
+            ApplyUiSettings();
+            _cfg = new CfgService(path);
+
+            LoadCfgList();
+            await ReloadAsync();
+            ShowFirstRunNotice();
+        }
+
+        /// <summary>窗口尺寸与外观（主题、背景、透明度）在设置就绪后统一应用一次。</summary>
+        private void ApplyUiSettings()
+        {
+            Width = Math.Max(MinWidth, _settings.WindowWidth);
+            Height = Math.Max(MinHeight, _settings.WindowHeight);
+
+            ApplyTheme(_settings.DarkTheme);
+            _loadingUi = true;
+            ChkDark.IsChecked = _settings.DarkTheme;
+            ChkBgEnable.IsChecked = _settings.BackgroundEnabled;
+            SliderBlur.Value = _settings.BackgroundBlur;
+            SliderOpacity.Value = _settings.BackgroundOpacity;
+            _loadingUi = false;
+            ApplyBackgroundSettings();
+        }
+
+        private void ShowFirstRunNotice()
+        {
+            if (_settings == null || _settings.FirstRunShown) return;
+            _settings.FirstRunShown = true;
+            _settings.Save();
+
+            var v = Assembly.GetExecutingAssembly().GetName().Version;
+            string version = "v" + (v == null ? "1.0.0" : $"{v.Major}.{v.Minor}.{v.Build}");
+            FirstRunDialog.Show(this, version, AppPaths.DataDir);
+        }
+
+        private void OnClosing(object sender, CancelEventArgs e)
+        {
+            if (_cfgDirty)
+            {
+                var r = MessageBox.Show(this, "配置文件有未保存的修改，仍然退出吗？", "确认",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (r != MessageBoxResult.Yes) { e.Cancel = true; return; }
+            }
+            if (_settings != null)
+            {
+                _settings.WindowWidth = Width;
+                _settings.WindowHeight = Height;
+                _settings.Save();
+            }
+        }
+
+        // ================= 扫描 / 列表 =================
+
+        private async System.Threading.Tasks.Task ReloadAsync()
+        {
+            if (_gamePath == null) return;
+            SetBusy("正在扫描工坊与 addons 目录…");
+            string cacheDir = AppPaths.CacheDir;
+
+            var gamePath = _gamePath;
+            var scan = await System.Threading.Tasks.Task.Run(() => ModScanner.Scan(gamePath, cacheDir));
+
+            _lastScan = scan;
+            _addonList = AddonListFile.Load(scan.AddonsDir);
+            _mods = scan.Mods;
+            _backupDone = false;
+
+            foreach (var m in _mods) m.PropertyChanged += OnModPropertyChanged;
+
+            _view = new ListCollectionView(_mods);
+            _view.Filter = FilterMod;
+            ApplySort();
+            ModList.ItemsSource = _view;
+
+            RebuildCategories();
+            UpdateWarnings();
+            UpdateStatus();
+            ApplyAddonsOnlyIfNeeded();
+            string steamCmd = WorkshopService.EnsureSteamCmdPath(_settings?.SteamCmdPath);
+            SourcePage.SetContext(_gamePath, steamCmd);
+            SourcePage.SetMods(_mods);
+            WorkshopPage.SetContext(_gamePath, steamCmd);
+            SetBusy(null);
+        }
+
+        private void SetBusy(string text)
+        {
+            BtnRefresh.IsEnabled = text == null;
+            if (text != null) StatusText.Text = text;
+        }
+
+        private void RebuildCategories()
+        {
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var m in _mods)
+                foreach (var c in m.Categories)
+                    counts[c] = counts.TryGetValue(c, out var v) ? v + 1 : 1;
+
+            var items = new ObservableCollection<CategoryFilter>();
+            int groupOrder = 0;
+            int sortOrder = 0;
+
+            items.Add(new CategoryFilter
+            {
+                Name = "全部", Key = "", Count = _mods.Count,
+                Group = "常用", GroupOrder = groupOrder, SortOrder = sortOrder++
+            });
+
+            void AddGroup(string group, params string[] keys)
+            {
+                int order = groupOrder++;
+                foreach (var c in keys)
+                {
+                    items.Add(new CategoryFilter
+                    {
+                        Name = c, Key = c,
+                        Count = counts.TryGetValue(c, out var n) ? n : 0,
+                        Group = group, GroupOrder = order, SortOrder = sortOrder++
+                    });
+                }
+            }
+
+            AddGroup("常用", "脚本", "角色皮肤", "动画", "武器", "近战", "音效", "特效", "地图", "HUD/界面", "材质", "其他");
+
+            AddGroup("1代人物", "Bill · 比尔", "Louis · 路易斯", "Francis · 弗朗西斯", "Zoey · 佐伊");
+            AddGroup("2代人物", "Nick · 尼克", "Rochelle · 罗谢尔", "Ellis · 埃利斯", "Coach · 教练");
+            AddGroup("特感", "Boomer · 胖子", "Smoker · 烟鬼", "Hunter · 猎手", "Charger · 牛",
+                     "Spitter · 口水", "Jockey · 骑师", "Tank · 坦克", "Witch · 女巫");
+            AddGroup("感染者", "特感皮肤", "普通感染者");
+
+            var selected = (CategoryList.SelectedItem as CategoryFilter)?.Key ?? "";
+            var view = (ListCollectionView)CollectionViewSource.GetDefaultView(items);
+            view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(CategoryFilter.Group)));
+            view.SortDescriptions.Add(new SortDescription(nameof(CategoryFilter.GroupOrder), ListSortDirection.Ascending));
+            view.SortDescriptions.Add(new SortDescription(nameof(CategoryFilter.SortOrder), ListSortDirection.Ascending));
+
+            CategoryList.ItemsSource = view;
+            CategoryList.SelectedItem = items.FirstOrDefault(x => x.Key == selected) ?? items[0];
+        }
+
+        private void UpdateWarnings()
+        {
+            if (_lastScan == null) { WarnBar.Visibility = Visibility.Collapsed; return; }
+            var warnings = new List<string>(_lastScan.Warnings);
+            if (_lastScan.ScriptEntryExists)
+                warnings.Add($"已由散装入口 scripts/vscripts/director_base_addon.nut 统一加载脚本（覆盖 {_lastScan.EnabledScriptEntryMods} 个插件的入口）");
+            if (warnings.Count == 0) { WarnBar.Visibility = Visibility.Collapsed; return; }
+
+            WarnBar.Visibility = Visibility.Visible;
+            WarnText.Text = string.Join("　|　", warnings);
+        }
+
+        private void UpdateStatus()
+        {
+            int enabled = _mods.Count(m => m.Enabled);
+            int disabled = _mods.Count - enabled;
+            int missing = _lastScan?.MissingEntries ?? 0;
+            StatusText.Text = $"共 {_mods.Count} 个 mod · 启用 {enabled} · 禁用 {disabled}" +
+                              (_settings?.AddonsOnlyMode == true
+                                  ? $" · 仅本地读取（工坊 {_mods.Count(m => m.IsWorkshop)} 个已静默）"
+                                  : "") +
+                              (missing > 0 ? $" · addonlist 失效记录 {missing}" : "") +
+                              $"　|　{(_lastScan?.AddonsDir ?? "")}";
+            SyncAllCheck();
+        }
+
+        private void SyncAllCheck()
+        {
+            if (ChkAll == null) return;
+            _syncAllCheck = true;
+            var items = _view?.Cast<ModItem>().ToList();
+            if (items == null || items.Count == 0)
+                ChkAll.IsChecked = false;
+            else if (items.All(m => m.Enabled))
+                ChkAll.IsChecked = true;
+            else if (items.Any(m => m.Enabled))
+                ChkAll.IsChecked = null;
+            else
+                ChkAll.IsChecked = false;
+            _syncAllCheck = false;
+        }
+
+        // ================= 过滤 / 排序 =================
+
+        private void ApplySort()
+        {
+            if (_view == null) return;
+            _view.CustomSort = new ModComparer(_sortMode, _sortDir);
+            UpdateSortHeaderMarks();
+        }
+
+        private void OnSourceSelected(string key)
+        {
+            _sourceFilter = key;
+            SourceFilterText.Text = key == "src:workshop" ? "只看本地工坊" : "只看本地 addons";
+            SourceFilterBar.Visibility = Visibility.Visible;
+            MainTabs.SelectedIndex = 0;
+            _view?.Refresh();
+            UpdateStatus();
+        }
+
+        private void OnClearSourceFilter(object sender, RoutedEventArgs e)
+        {
+            _sourceFilter = null;
+            SourceFilterBar.Visibility = Visibility.Collapsed;
+            _view?.Refresh();
+            UpdateStatus();
+        }
+
+        private void UpdateSortHeaderMarks()
+        {
+            string Arrow(ListSortDirection d) => d == System.ComponentModel.ListSortDirection.Ascending ? " ▲" : " ▼";
+            BtnSortName.Content = _sortMode == "名称" ? "名称" + Arrow(_sortDir) : "名称";
+            BtnSortCategory.Content = _sortMode == "分类" ? "分类" + Arrow(_sortDir) : "分类";
+            BtnSortSize.Content = _sortMode == "大小" ? "大小" + Arrow(_sortDir) : "大小";
+        }
+
+        private void OnHeaderSort(object sender, RoutedEventArgs e)
+        {
+            if (!(sender is Button b) || _view == null) return;
+            string mode = b.Tag?.ToString();
+            if (string.IsNullOrEmpty(mode)) return;
+
+            if (mode == _sortMode)
+            {
+                _sortDir = _sortDir == System.ComponentModel.ListSortDirection.Ascending
+                    ? System.ComponentModel.ListSortDirection.Descending
+                    : System.ComponentModel.ListSortDirection.Ascending;
+            }
+            else
+            {
+                _sortMode = mode;
+                _sortDir = mode == "大小"
+                    ? System.ComponentModel.ListSortDirection.Descending
+                    : System.ComponentModel.ListSortDirection.Ascending;
+            }
+
+            // 同步顶部下拉框（避免触发它自己的排序逻辑）
+            SortBox.SelectionChanged -= OnSortChanged;
+            foreach (ComboBoxItem it in SortBox.Items)
+                if (string.Equals(it.Content?.ToString(), _sortMode, StringComparison.Ordinal))
+                { SortBox.SelectedItem = it; break; }
+            SortBox.SelectionChanged += OnSortChanged;
+
+            ApplySort();
+        }
+
+        private bool FilterMod(object obj)
+        {
+            if (!(obj is ModItem m)) return false;
+
+            if (_sourceFilter == "src:local" && m.IsWorkshop) return false;
+            if (_sourceFilter == "src:workshop" && !m.IsWorkshop) return false;
+
+            var cat = CategoryList?.SelectedItem as CategoryFilter;
+            if (cat != null && !string.IsNullOrEmpty(cat.Key))
+            {
+                if (cat.Key == "src:local")
+                {
+                    if (m.IsWorkshop) return false;
+                }
+                else if (cat.Key == "src:workshop")
+                {
+                    if (!m.IsWorkshop) return false;
+                }
+                else if (!m.Categories.Contains(cat.Key, StringComparer.OrdinalIgnoreCase)) return false;
+            }
+
+            string q = SearchBox?.Text?.Trim();
+            if (!string.IsNullOrEmpty(q))
+            {
+                bool hit = (m.DisplayName?.IndexOf(q, StringComparison.OrdinalIgnoreCase) ?? -1) >= 0
+                        || (m.Id?.IndexOf(q, StringComparison.OrdinalIgnoreCase) ?? -1) >= 0
+                        || (m.Author?.IndexOf(q, StringComparison.OrdinalIgnoreCase) ?? -1) >= 0
+                        || m.Categories.Any(c => c.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0)
+                        || m.Characters.Any(c => c.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0);
+                if (!hit) return false;
+            }
+            return true;
+        }
+
+        private sealed class ModComparer : IComparer
+        {
+            private static readonly string[] Order = ModScanner.CategoryOrder;
+            private readonly string _mode;
+            private readonly int _dir;
+            public ModComparer(string mode, System.ComponentModel.ListSortDirection dir)
+            {
+                _mode = mode;
+                _dir = dir == System.ComponentModel.ListSortDirection.Ascending ? 1 : -1;
+            }
+
+            public int Compare(object x, object y)
+            {
+                var a = x as ModItem;
+                var b = y as ModItem;
+                if (a == null || b == null) return 0;
+                int r;
+                switch (_mode)
+                {
+                    case "名称":
+                        r = string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
+                        break;
+                    case "大小":
+                        r = a.SizeBytes.CompareTo(b.SizeBytes);
+                        break;
+                    case "启用状态":
+                        r = a.Enabled == b.Enabled
+                            ? string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase)
+                            : (a.Enabled ? -1 : 1);
+                        break;
+                    default:
+                        int ca = a.Categories.Count > 0 ? Array.IndexOf(Order, a.Categories[0]) : 99;
+                        int cb = b.Categories.Count > 0 ? Array.IndexOf(Order, b.Categories[0]) : 99;
+                        r = ca != cb ? ca.CompareTo(cb)
+                            : string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
+                        break;
+                }
+                return r * _dir;
+            }
+        }
+
+        // ================= 交互 =================
+
+        private void OnModPropertyChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (_addonList == null) return;
+            if (e.PropertyName != nameof(ModItem.Enabled)) return;
+            if (sender is not ModItem m) return;
+
+            // 仅本地读取模式下不允许再启用工坊项，否则这个模式就失效了
+            if (!_bulkChange && _settings?.AddonsOnlyMode == true && m.IsWorkshop && m.Enabled)
+            {
+                m.Enabled = false;
+                StatusText.Text = "仅本地读取已开启：工坊 mod 不能启用，请先关掉顶部的「仅本地读取」开关。";
+                return;
+            }
+
+            _addonList.SetState(m, m.Enabled);
+            if (!_bulkChange)
+            {
+                string backup = _addonList.Save(!_backupDone);
+                if (backup != null) _backupDone = true;
+            }
+            UpdateStatus();
+            if (!_bulkChange) UpdateWarnings();
+        }
+
+        private void OnCategoryChanged(object sender, SelectionChangedEventArgs e)
+        {
+            _view?.Refresh();
+            UpdateStatus();
+        }
+
+        private void OnSearchChanged(object sender, TextChangedEventArgs e)
+        {
+            _view?.Refresh();
+        }
+
+        private void OnSortChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_view == null) return;
+            if (SortBox?.SelectedItem is ComboBoxItem it && it.Content is string s && s.Length > 0)
+            {
+                _sortMode = s;
+                _sortDir = s == "大小"
+                    ? System.ComponentModel.ListSortDirection.Descending
+                    : System.ComponentModel.ListSortDirection.Ascending;
+            }
+            ApplySort();
+        }
+
+        private void OnToggleAll(object sender, RoutedEventArgs e)
+        {
+            if (_syncAllCheck || _view == null) return;
+            if (ChkAll.IsChecked == true) BulkSet(true);
+            else if (ChkAll.IsChecked == false) BulkSet(false);
+        }
+
+        private void OnModSelected(object sender, SelectionChangedEventArgs e)
+        {
+            var m = ModList.SelectedItem as ModItem;
+            if (m == null)
+            {
+                PreviewImage.Source = null;
+                DetailTitle.Text = "未选择";
+                DetailMeta.Text = "";
+                DetailChars.Text = "";
+                DetailContent.Text = "";
+                return;
+            }
+
+            DetailTitle.Text = m.DisplayName;
+            DetailMeta.Text = $"ID: {m.Id}　　大小: {m.SizeText}　　文件: {m.FileCount} 个\n" +
+                              $"来源: {m.SourceText}　　状态: {m.StateText}" +
+                              (m.InAddonList ? "" : "（未登记，改动任意开关后写入 addonlist）") +
+                              (string.IsNullOrEmpty(m.Author) ? "" : $"\n作者: {m.Author}");
+            DetailChars.Text = "角色: " + (m.Characters.Count > 0 ? string.Join("、", m.Characters) : "—") +
+                               "\n分类: " + m.CategoryText +
+                               "\n入口: " + (m.HasScriptEntry ? "含 director_base_addon.nut" : (m.HasScript ? "含 vscript（无入口）" : "无脚本"));
+            DetailContent.Text = string.IsNullOrEmpty(m.ContentSummary) ? "" : "内容: " + m.ContentSummary;
+
+            PreviewImage.Source = LoadImage(m.ImagePath);
+        }
+
+        private static BitmapImage LoadImage(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+            try
+            {
+                var bmp = new BitmapImage();
+                bmp.BeginInit();
+                bmp.CacheOption = BitmapCacheOption.OnLoad;
+                bmp.UriSource = new Uri(path, UriKind.Absolute);
+                bmp.EndInit();
+                bmp.Freeze();
+                return bmp;
+            }
+            catch { return null; }
+        }
+
+        private async void OnRefresh(object sender, RoutedEventArgs e)
+        {
+            if (_gamePath == null) { OnPickGame(sender, e); return; }
+            await ReloadAsync();
+        }
+
+        private void OnPickGame(object sender, RoutedEventArgs e)
+        {
+            string p = PickFolder("选择 Left 4 Dead 2 安装目录（包含 left4dead2 文件夹）");
+            if (p == null) return;
+            if (!GameLocator.IsValidGamePath(p))
+            {
+                MessageBox.Show(this, "这个目录里没有找到 left4dead2\\addons，确认选的是游戏根目录吗？", "目录无效");
+                return;
+            }
+            bool moved = !string.Equals(AppPaths.GameRoot ?? "", p, StringComparison.OrdinalIgnoreCase);
+            AppPaths.SetGameRoot(p);
+
+            // 新目录里已经有配置就用它，否则把当前设置写过去
+            if (moved && File.Exists(AppPaths.SettingsFile))
+            {
+                var saved = AppSettings.Load();
+                saved.GamePath = p;
+                _settings = saved;
+                ApplyUiSettings();
+            }
+
+            _gamePath = p;
+            _settings.GamePath = p;
+            _settings.Save();
+            _cfg = new CfgService(p);
+            LoadCfgList();
+            _ = ReloadAsync();
+        }
+
+        private string PickFolder(string title)
+        {
+            var dlg = new OpenFolderDialog { Title = title };
+            if (!string.IsNullOrEmpty(_gamePath)) dlg.InitialDirectory = _gamePath;
+            return dlg.ShowDialog(this) == true ? dlg.FolderName : null;
+        }
+
+        private void OnBackupAddonList(object sender, RoutedEventArgs e)
+        {
+            if (_addonList == null) return;
+            try
+            {
+                string p = _addonList.Save(true);
+                MessageBox.Show(this, p == null ? "addonlist.txt 不存在，无需备份。" : "已备份到：\n" + p, "备份完成");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "备份失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void OnRemoveMissing(object sender, RoutedEventArgs e)
+        {
+            if (_addonList == null) return;
+            int count = _addonList.Entries.Count(x => !x.Exists);
+            if (count == 0) { MessageBox.Show(this, "没有失效条目。"); return; }
+            var r = MessageBox.Show(this, $"将从 addonlist.txt 移除 {count} 条文件已不存在的记录（会先备份）。继续？",
+                "清理失效条目", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (r != MessageBoxResult.Yes) return;
+            _addonList.RemoveMissing();
+            _addonList.Save(true);
+            _ = ReloadAsync();
+        }
+
+        private void OnEnableAll(object sender, RoutedEventArgs e) => BulkSet(true);
+        private void OnDisableAll(object sender, RoutedEventArgs e) => BulkSet(false);
+
+        private void BulkSet(bool enabled)
+        {
+            if (_view == null) return;
+            var targets = _view.Cast<ModItem>().Where(m => m.Enabled != enabled).ToList();
+            if (targets.Count == 0) return;
+
+            _bulkChange = true;
+            foreach (var m in targets) m.Enabled = enabled;
+            _bulkChange = false;
+
+            _addonList.Save(!_backupDone);
+            _backupDone = true;
+            _view.Refresh();
+            UpdateStatus();
+            UpdateWarnings();
+        }
+
+        private void OnOpenModFolder(object sender, RoutedEventArgs e)
+        {
+            if (ModList.SelectedItem is ModItem m && File.Exists(m.FullPath))
+                Process.Start(new ProcessStartInfo("explorer.exe", "/select,\"" + m.FullPath + "\"") { UseShellExecute = true });
+        }
+
+        private void OnCopyId(object sender, RoutedEventArgs e)
+        {
+            if (ModList.SelectedItem is ModItem m)
+            {
+                Clipboard.SetText(m.Id);
+                StatusText.Text = "已复制 ID：" + m.Id;
+            }
+        }
+
+        private void OnEnableSelected(object sender, RoutedEventArgs e)
+        {
+            if (ModList.SelectedItem is ModItem m) m.Enabled = true;
+        }
+
+        private void OnDisableSelected(object sender, RoutedEventArgs e)
+        {
+            if (ModList.SelectedItem is ModItem m) m.Enabled = false;
+        }
+
+        // ================= 外观（主题 / 背景） =================
+
+        private void OnAppearance(object sender, RoutedEventArgs e)
+        {
+            AppearancePopup.IsOpen = true;
+        }
+
+        private void ApplyTheme(bool dark)
+        {
+            var md = Application.Current.Resources.MergedDictionaries;
+            for (int i = md.Count - 1; i >= 0; i--)
+                if (md[i].Source != null && md[i].Source.OriginalString.Contains("Themes/"))
+                    md.RemoveAt(i);
+            var dict = new ResourceDictionary
+            {
+                Source = new Uri(dark ? "Themes/Dark.xaml" : "Themes/Light.xaml", UriKind.Relative)
+            };
+            md.Insert(0, dict);
+        }
+
+        private void OnThemeChanged(object sender, RoutedEventArgs e)
+        {
+            if (_loadingUi || _settings == null) return;
+            _settings.DarkTheme = ChkDark.IsChecked == true;
+            _settings.Save();
+            ApplyTheme(_settings.DarkTheme);
+            ApplyBackgroundSettings(save: false);
+        }
+
+        private void OnBgEnableChanged(object sender, RoutedEventArgs e)
+        {
+            if (_loadingUi || _settings == null) return;
+            _settings.BackgroundEnabled = ChkBgEnable.IsChecked == true;
+            _settings.Save();
+            ApplyBackgroundSettings();
+        }
+
+        private void OnPickBackground(object sender, RoutedEventArgs e)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "选择背景图片",
+                Filter = "图片 (*.jpg;*.jpeg;*.png;*.bmp)|*.jpg;*.jpeg;*.png;*.bmp|所有文件|*.*"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+
+            _settings.BackgroundPath = dlg.FileName;
+            _settings.BackgroundEnabled = true;
+            _settings.Save();
+            _loadingUi = true;
+            ChkBgEnable.IsChecked = true;
+            _loadingUi = false;
+            ApplyBackgroundSettings();
+            StatusText.Text = "背景已更新：" + dlg.FileName;
+        }
+
+        private void OnClearBackground(object sender, RoutedEventArgs e)
+        {
+            _settings.BackgroundPath = null;
+            _settings.BackgroundEnabled = false;
+            _settings.Save();
+            _loadingUi = true;
+            ChkBgEnable.IsChecked = false;
+            _loadingUi = false;
+            ApplyBackgroundSettings();
+        }
+
+        private void OnBgSlider(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (_loadingUi || _settings == null) return;
+            _settings.BackgroundBlur = SliderBlur.Value;
+            _settings.BackgroundOpacity = SliderOpacity.Value;
+            ApplyBackgroundSettings(save: false);
+        }
+
+        private void ApplyBackgroundSettings(bool save = true)
+        {
+            if (save) _settings?.Save();
+
+            string path = _settings?.BackgroundPath;
+            bool enable = _settings != null && _settings.BackgroundEnabled && !string.IsNullOrEmpty(path) && File.Exists(path);
+
+            BackgroundHost.Visibility = enable ? Visibility.Visible : Visibility.Collapsed;
+            BgPathText.Text = string.IsNullOrEmpty(path) ? "（未选择背景）" : path;
+
+            double t = Math.Max(0, Math.Min(100, _settings?.BackgroundOpacity ?? 0)) / 100.0;
+            ApplyContentScrim(enable, t);
+
+            if (!enable)
+            {
+                _bgLoadedPath = null;
+                return;
+            }
+
+            // 只在路径变化时重新解码，拖动滑块不会每帧读盘
+            if (_bgLoadedPath != path || BgImage.Source == null)
+            {
+                try
+                {
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit();
+                    bmp.CacheOption = BitmapCacheOption.OnLoad;
+                    bmp.UriSource = new Uri(path, UriKind.Absolute);
+                    bmp.EndInit();
+                    bmp.Freeze();
+                    BgImage.Source = bmp;
+                    _bgLoadedPath = path;
+                }
+                catch
+                {
+                    BackgroundHost.Visibility = Visibility.Collapsed;
+                    _bgLoadedPath = null;
+                    return;
+                }
+            }
+
+            double blur = Math.Max(0, Math.Min(60, _settings.BackgroundBlur));
+            if (BgImage.Effect is System.Windows.Media.Effects.BlurEffect be)
+                be.Radius = blur;
+            else
+                BgImage.Effect = new System.Windows.Media.Effects.BlurEffect { Radius = blur };
+
+            // 透明度 0~100：100 = 背景最清晰。遮罩保底 0.3，避免文字落在花背景上看不清
+            BgScrim.Opacity = Math.Round(0.30 + (1 - t) * 0.50, 3);
+        }
+
+        /// <summary>内容遮罩跟随滑块：背景越清晰遮罩越薄，最薄处仍保留 0.70，保证列表文字可读。</summary>
+        private void ApplyContentScrim(bool backgroundVisible, double t)
+        {
+            var baseBrush = FindResource("BrushContentBg") as SolidColorBrush;
+
+            if (!backgroundVisible)
+            {
+                if (baseBrush != null) ContentHost.Background = baseBrush;
+                return;
+            }
+
+            var c = baseBrush?.Color ?? Color.FromRgb(0x10, 0x12, 0x16);
+            byte a = (byte)Math.Round(255 * (0.95 - 0.25 * t));
+            ContentHost.Background = new SolidColorBrush(Color.FromArgb(a, c.R, c.G, c.B));
+        }
+
+        private async System.Threading.Tasks.Task<string> TryLocalizeModAsync(ModItem m)
+        {
+            if (m == null) return "没有选中项目";
+            if (!m.IsWorkshop) return "只有创意工坊 mod 才能转为本地直读";
+
+            if (_lastScan == null || string.IsNullOrEmpty(_lastScan.AddonsDir))
+                return "还没扫描到游戏 addons 目录";
+
+            if (_addonList == null)
+                return "addonlist 尚未加载";
+
+            string rootFile = Path.Combine(_lastScan.AddonsDir, m.FileName);
+            if (!File.Exists(rootFile))
+            {
+                try
+                {
+                    string src = m.FullPath;
+                    string dst = rootFile;
+                    await System.Threading.Tasks.Task.Run(() => File.Copy(src, dst, false));
+                }
+                catch (Exception ex)
+                {
+                    return "复制失败：" + ex.Message;
+                }
+            }
+
+            _addonList.SetLocalMode(m.FileName, m.FileName);
+            return null;
+        }
+
+        private async void OnLocalizeSelected(object sender, RoutedEventArgs e)
+        {
+            if (!(ModList.SelectedItem is ModItem m)) return;
+
+            string error = await TryLocalizeModAsync(m);
+            if (error != null)
+            {
+                MessageBox.Show(this, error, "转为 addons 直读", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            string backup = _addonList.Save(!_backupDone);
+            if (backup != null) _backupDone = true;
+
+            await ReloadAsync();
+            StatusText.Text = "已切换为 addons 直读：" + m.DisplayName;
+        }
+
+        private async void OnRestoreWorkshopMode(object sender, RoutedEventArgs e)
+        {
+            if (!(ModList.SelectedItem is ModItem m) || _addonList == null) return;
+
+            _addonList.SetWorkshopMode(m.FileName);
+            string backup = _addonList.Save(!_backupDone);
+            if (backup != null) _backupDone = true;
+
+            await ReloadAsync();
+            StatusText.Text = "已恢复 Workshop 读取：" + m.DisplayName;
+        }
+
+        private async void OnAddonsOnlyToggle(object sender, RoutedEventArgs e)
+        {
+            if (_syncAddonsOnly || _settings == null || _addonList == null ||
+                _lastScan == null || string.IsNullOrEmpty(_lastScan.AddonsDir))
+                return;
+
+            if (BtnAddonsOnly.IsChecked == true) await EnableAddonsOnlyAsync();
+            else await DisableAddonsOnlyAsync();
+        }
+
+        private void SyncAddonsOnlyToggle()
+        {
+            if (BtnAddonsOnly == null) return;
+            _syncAddonsOnly = true;
+            BtnAddonsOnly.IsChecked = _settings?.AddonsOnlyMode == true;
+            _syncAddonsOnly = false;
+        }
+
+        /// <summary>每次扫描后兜底：模式开启时，工坊项一律保持禁用（游戏可能把状态改回 1）。</summary>
+        private void ApplyAddonsOnlyIfNeeded()
+        {
+            SyncAddonsOnlyToggle();
+            if (_settings?.AddonsOnlyMode != true || _addonList == null) return;
+
+            var ws = _mods.Where(m => m.IsWorkshop).ToList();
+            var turnedOff = ws.Where(m => m.Enabled).ToList();
+
+            _bulkChange = true;
+            foreach (var m in turnedOff) m.Enabled = false;
+            _bulkChange = false;
+
+            bool dirty = false;
+            if (turnedOff.Count > 0)
+            {
+                foreach (var m in turnedOff) _addonList.SetState(m, false);
+                dirty = true;
+            }
+
+            int pre = 0;
+            foreach (var id in WorkshopAcf.ReadSubscribed(_gamePath))
+            {
+                if (ws.Any(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase))) continue;
+                if (_addonList.Find("workshop\\" + id + ".vpk") != null) continue;
+                if (!WorkshopAcf.HasContentCache(_gamePath, id)) continue;
+                _addonList.SetRawState(true, id + ".vpk", false);
+                pre++; dirty = true;
+            }
+
+            if (dirty)
+            {
+                string backup = _addonList.Save(!_backupDone);
+                if (backup != null) _backupDone = true;
+                UpdateWarnings();
+                StatusText.Text = $"仅本地读取：已静默 {turnedOff.Count} 个工坊 mod" +
+                                  (pre > 0 ? $"，预置 {pre} 个待落地订阅项为禁用。" : "。");
+            }
+        }
+
+        private async System.Threading.Tasks.Task EnableAddonsOnlyAsync()
+        {
+            var ws = _mods.Where(m => m.IsWorkshop).ToList();
+            if (ws.Count == 0)
+            {
+                MessageBox.Show(this, "当前没有创意工坊 mod，本来就是只读 addons。", "仅本地读取");
+                SyncAddonsOnlyToggle();
+                return;
+            }
+
+            int subscribed = WorkshopAcf.ReadSubscribed(_gamePath).Count;
+            var r = MessageBox.Show(this,
+                $"把所有 {ws.Count} 个创意工坊 VPK 在 addonlist 里设为禁用，游戏启动后只挂载 addons 根目录的 VPK。\n\n" +
+                $"只改配置：不移动、不删除任何文件，也不用去 Steam 取消订阅（当前订阅表里还有 {subscribed} 项）。\n" +
+                "Steam 仍会做常规校验；只有工坊文件被删掉时，它才会补下载。随时可以关掉这个开关恢复原状。\n\n继续吗？",
+                "开启仅本地读取", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (r != MessageBoxResult.Yes) { SyncAddonsOnlyToggle(); return; }
+
+            BtnAddonsOnly.IsEnabled = false;
+            SetBusy("正在禁用创意工坊挂载…");
+
+            var snapshot = ws.Where(m => m.Enabled).Select(m => m.Id).ToList();
+            _settings.AddonsOnlyMode = true;
+            _settings.WorkshopSnapshot = string.Join(",", snapshot);
+            _settings.Save();
+
+            _bulkChange = true;
+            foreach (var m in ws) m.Enabled = false;
+            _bulkChange = false;
+            foreach (var m in ws) _addonList.SetState(m, false);
+
+            int pre = 0;
+            foreach (var id in WorkshopAcf.ReadSubscribed(_gamePath))
+            {
+                if (ws.Any(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase))) continue;
+                if (_addonList.Find("workshop\\" + id + ".vpk") != null) continue;
+                if (!WorkshopAcf.HasContentCache(_gamePath, id)) continue;
+                _addonList.SetRawState(true, id + ".vpk", false);
+                pre++;
+            }
+
+            string backup = _addonList.Save(!_backupDone);
+            if (backup != null) _backupDone = true;
+
+            BtnAddonsOnly.IsEnabled = true;
+            await ReloadAsync();
+            StatusText.Text = $"仅本地读取已开启：工坊 {ws.Count} 个全部禁用" +
+                              (pre > 0 ? $"，预置 {pre} 个待落地订阅项。" : "。") +
+                              "（文件都在，没有退订要求）";
+        }
+
+        private async System.Threading.Tasks.Task DisableAddonsOnlyAsync()
+        {
+            var r = MessageBox.Show(this,
+                "将恢复开启前的工坊启用状态，只改 addonlist，不删除任何文件。\n\n继续吗？",
+                "关闭仅本地读取", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (r != MessageBoxResult.Yes) { SyncAddonsOnlyToggle(); return; }
+
+            BtnAddonsOnly.IsEnabled = false;
+            SetBusy("正在恢复工坊挂载…");
+
+            var snap = new HashSet<string>(
+                (_settings.WorkshopSnapshot ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries),
+                StringComparer.OrdinalIgnoreCase);
+
+            // 先关掉模式标记，否则启用工坊项会被拦截逻辑立刻改回禁用
+            _settings.AddonsOnlyMode = false;
+            _settings.WorkshopSnapshot = null;
+            _settings.Save();
+
+            int restored = 0;
+            _bulkChange = true;
+            foreach (var m in _mods.Where(x => x.IsWorkshop))
+            {
+                if (!snap.Contains(m.Id)) continue;
+                var root = _mods.FirstOrDefault(x => !x.IsWorkshop &&
+                                                     string.Equals(x.FileName, m.FileName, StringComparison.OrdinalIgnoreCase));
+                if (root != null && root.Enabled) continue;
+                m.Enabled = true;
+                restored++;
+            }
+            _bulkChange = false;
+
+            foreach (var m in _mods.Where(x => x.IsWorkshop))
+                _addonList.SetState(m, m.Enabled);
+
+            string backup = _addonList.Save(!_backupDone);
+            if (backup != null) _backupDone = true;
+
+            BtnAddonsOnly.IsEnabled = true;
+            await ReloadAsync();
+            StatusText.Text = $"仅本地读取已关闭：恢复启用 {restored} 个工坊 mod。";
+        }
+
+        private void OnOpenRepo(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo("https://github.com/SakuraAzusa/L4D2-Mod-Manager")
+                {
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "打不开浏览器：\n" + ex.Message, "GitHub");
+            }
+        }
+
+        private void OnOpenLicense(object sender, RoutedEventArgs e)
+        {
+            string path = Path.Combine(AppContext.BaseDirectory, "LICENSE");
+            if (!File.Exists(path))
+            {
+                MessageBox.Show(this, "程序目录里没有找到 LICENSE 文件。", "开源协议");
+                return;
+            }
+            try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, "开源协议"); }
+        }
+
+        private void OnExportCsv(object sender, RoutedEventArgs e)
+        {
+            if (_mods.Count == 0) return;
+            var dlg = new SaveFileDialog
+            {
+                Title = "导出 mod 清单",
+                FileName = "l4d2-mods-" + DateTime.Now.ToString("yyyyMMdd") + ".csv",
+                Filter = "CSV 文件 (*.csv)|*.csv"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+
+            var sb = new StringBuilder();
+            sb.AppendLine("ID,名称,分类,角色,大小,文件数,状态,作者,备注,路径");
+            foreach (var m in _mods.OrderBy(x => x.Categories.FirstOrDefault()).ThenBy(x => x.DisplayName))
+            {
+                sb.AppendLine(string.Join(",",
+                    Csv(m.Id), Csv(m.DisplayName), Csv(m.CategoryText), Csv(m.CharacterText),
+                    Csv(m.SizeText), m.FileCount.ToString(), Csv(m.StateText), Csv(m.Author), Csv(m.Note), Csv(m.FullPath)));
+            }
+            File.WriteAllText(dlg.FileName, sb.ToString(), new UTF8Encoding(true));
+            StatusText.Text = "已导出：" + dlg.FileName;
+        }
+
+        private static string Csv(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            return "\"" + s.Replace("\"", "\"\"") + "\"";
+        }
+
+        // ================= 配置 =================
+
+        private void LoadCfgList()
+        {
+            _cfgFiles = _cfg?.ListFiles() ?? new List<CfgFileItem>();
+            CfgList.ItemsSource = _cfgFiles;
+            if (_cfgFiles.Count > 0)
+            {
+                var auto = _cfgFiles.FirstOrDefault(f => string.Equals(f.Name, "autoexec.cfg", StringComparison.OrdinalIgnoreCase));
+                CfgList.SelectedItem = auto ?? _cfgFiles[0];
+            }
+        }
+
+        private void OnCfgSelected(object sender, SelectionChangedEventArgs e)
+        {
+            if (CfgList.SelectedItem is not CfgFileItem f) return;
+            if (_cfgDirty)
+            {
+                var r = MessageBox.Show(this, "当前文件有未保存修改，切换会丢失。继续？", "确认",
+                    MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (r != MessageBoxResult.Yes) return;
+            }
+            _loading = true;
+            try
+            {
+                _cfgEncoding = _cfg.LoadEncoding(f.Path, out _cfgHadBom);
+                CfgEditor.Text = _cfg.Read(f.Path);
+                CfgPathText.Text = f.Path;
+                _cfgDirty = false;
+            }
+            catch (Exception ex)
+            {
+                CfgEditor.Text = "// 读取失败: " + ex.Message;
+            }
+            finally { _loading = false; }
+        }
+
+        private void OnReloadCfg(object sender, RoutedEventArgs e)
+        {
+            if (CfgList.SelectedItem is CfgFileItem f)
+            {
+                _cfgDirty = false;
+                _loading = true;
+                CfgEditor.Text = _cfg.Read(f.Path);
+                _loading = false;
+                _cfgDirty = false;
+            }
+        }
+
+        private void OnBackupCfg(object sender, RoutedEventArgs e)
+        {
+            if (CfgList.SelectedItem is not CfgFileItem f) return;
+            try
+            {
+                string p = _cfg.Backup(f.Path);
+                MessageBox.Show(this, "已备份到：\n" + p, "备份完成");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "备份失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void OnSaveCfg(object sender, RoutedEventArgs e)
+        {
+            if (CfgList.SelectedItem is not CfgFileItem f) return;
+            try
+            {
+                string bak = _cfg.Backup(f.Path);
+                _cfg.Write(f.Path, CfgEditor.Text, _cfgEncoding, _cfgHadBom);
+                _cfgDirty = false;
+                StatusText.Text = "已保存 " + f.Name + "（备份：" + Path.GetFileName(bak) + "）";
+                LoadCfgList();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "保存失败：" + ex.Message, "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        private void OnOpenCfgFolder(object sender, RoutedEventArgs e)
+        {
+            if (_cfg == null) return;
+            try { Process.Start(new ProcessStartInfo("explorer.exe", "\"" + _cfg.CfgDir + "\"") { UseShellExecute = true }); }
+            catch { }
+        }
+    }
+}

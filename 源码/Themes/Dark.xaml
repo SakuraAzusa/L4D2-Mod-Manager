@@ -1,0 +1,24 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- ===== 夜间主题 ===== -->
+    <SolidColorBrush x:Key="BrushBg" Color="#101216"/>
+    <SolidColorBrush x:Key="BrushContentBg" Color="#B8101216"/>
+    <SolidColorBrush x:Key="BrushPanel" Color="#B4171A1F"/>
+    <SolidColorBrush x:Key="BrushPanel2" Color="#C41E2229"/>
+    <SolidColorBrush x:Key="BrushEditorBg" Color="#CC0F1114"/>
+    <SolidColorBrush x:Key="BrushBorder" Color="#3A414C"/>
+    <SolidColorBrush x:Key="BrushText" Color="#ECEEF1"/>
+    <SolidColorBrush x:Key="BrushSub" Color="#A4ADB9"/>
+    <SolidColorBrush x:Key="BrushFaint" Color="#737D8A"/>
+    <SolidColorBrush x:Key="BrushAccent" Color="#D9534A"/>
+    <SolidColorBrush x:Key="BrushAccentSoft" Color="#663A2321"/>
+    <SolidColorBrush x:Key="BrushAccentHover" Color="#E26258"/>
+    <SolidColorBrush x:Key="BrushHover" Color="#2E333C"/>
+    <SolidColorBrush x:Key="BrushItemHover" Color="#55262B33"/>
+    <SolidColorBrush x:Key="BrushWarnBg" Color="#B83A2A24"/>
+    <SolidColorBrush x:Key="BrushWarnBorder" Color="#5B3A2E"/>
+    <SolidColorBrush x:Key="BrushWarnText" Color="#E8B08E"/>
+    <SolidColorBrush x:Key="BrushNote" Color="#D9A05B"/>
+
+</ResourceDictionary>

@@ -1,0 +1,213 @@
+<UserControl x:Class="L4D2ModManager.Views.SourcePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="Microsoft YaHei UI" FontSize="12">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="236"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- 左栏：来源导航（与 Mods 分类栏同一套样式） -->
+        <Border Grid.Column="0" Background="Transparent" CornerRadius="8"
+                BorderBrush="{DynamicResource BrushBorder}" BorderThickness="0,0,1,0" Margin="0,0,8,0">
+            <DockPanel Margin="8">
+                <TextBlock DockPanel.Dock="Top" Text="来源" FontWeight="SemiBold"
+                           Foreground="{DynamicResource BrushSub}" Margin="6,4,0,6"/>
+
+                <TextBlock DockPanel.Dock="Bottom" TextWrapping="Wrap" FontSize="11"
+                           Foreground="{DynamicResource BrushFaint}" Margin="6,0,6,6"
+                           Text="这里只列本机已有的文件。找新 mod 去「创意工坊」页。"/>
+
+                <ListBox x:Name="NavList" SelectionChanged="OnNavChanged"
+                         BorderThickness="0" Background="Transparent">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Height="22">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Title}" VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Grid.Column="1" Text="{Binding CountText}" Margin="10,0,0,0"
+                                           Foreground="{DynamicResource BrushSub}" VerticalAlignment="Center"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
+        </Border>
+
+        <Grid Grid.Column="1" Margin="0,8,8,8">
+
+            <!-- 外部插件（保持原样，排在第一位） -->
+            <Grid x:Name="PluginPanel">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0" Padding="0,0,0,8" BorderBrush="{DynamicResource BrushBorder}"
+                        BorderThickness="0,0,0,1">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="导入插件包…" Click="OnImportPack" Style="{StaticResource AccentButton}" MinWidth="104"/>
+                            <Button Content="打开目录" Click="OnOpenPluginsDir" Margin="8,0,0,0" MinWidth="0"/>
+                            <Button Content="刷新" Click="OnRefreshPlugins" Margin="8,0,0,0" MinWidth="0" Padding="10,0"/>
+                        </StackPanel>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock Text="外部插件" FontWeight="SemiBold" Foreground="{DynamicResource BrushSub}"/>
+                            <TextBlock x:Name="PlatformText" Foreground="{DynamicResource BrushFaint}"
+                                       FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="ImportState" Foreground="{DynamicResource BrushAccent}"
+                                       FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
+                <Grid Grid.Row="1" Margin="0,8,0,8">
+                    <ListBox x:Name="PluginList" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             BorderThickness="0" Background="Transparent">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Height="26">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox Grid.Column="0" IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                              Click="OnPluginToggle" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Name}" Margin="8,0,6,0"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontSize="11"
+                                               Foreground="{DynamicResource BrushFaint}" VerticalAlignment="Center"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock x:Name="PluginEmpty" Text="未检测到 SourceMod 插件。导入插件包后会显示在这里。"
+                               Foreground="{DynamicResource BrushFaint}" FontSize="11" TextWrapping="Wrap"
+                               VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,20"
+                               Visibility="Collapsed"/>
+                </Grid>
+
+                <Border Grid.Row="2" BorderBrush="{DynamicResource BrushBorder}" BorderThickness="0,1,0,0"
+                        Padding="0,10,0,0">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                            <CheckBox x:Name="ChkInsecure" Content="启动项 -insecure" Click="OnInsecureToggle"/>
+                            <TextBlock x:Name="LaunchState" Foreground="{DynamicResource BrushFaint}" FontSize="11"
+                                       TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        </StackPanel>
+                        <TextBlock x:Name="InsecureHint" Grid.Column="1" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource BrushFaint}" FontSize="11"
+                                   TextWrapping="Wrap" Margin="24,0,0,0"
+                                   Text="第三方插件常要求它。会关掉 VAC，只建议单机或自建服使用。"/>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- 本地 addons / 本地工坊：与 Mods 页同一套列与行样式 -->
+            <Grid x:Name="ModPanel" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <Border Grid.Row="0" Padding="0,0,0,8" BorderBrush="{DynamicResource BrushBorder}"
+                        BorderThickness="0,0,0,1">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="打开目录" Click="OnOpenModDir" MinWidth="0" Padding="10,0"/>
+                            <Button Content="在 Mods 页筛选" Click="OnOpenInMods" Margin="8,0,0,0"
+                                    MinWidth="0" Padding="10,0"/>
+                        </StackPanel>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock x:Name="ModPanelTitle" Text="本地 addons" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource BrushSub}"/>
+                            <TextBlock x:Name="ModPanelSub" Foreground="{DynamicResource BrushFaint}"
+                                       FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
+                <Border Grid.Row="1" Padding="8,0,8,6" BorderBrush="{DynamicResource BrushBorder}"
+                        BorderThickness="0,0,0,1" Margin="0,0,0,4">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="42"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="128"/>
+                            <ColumnDefinition Width="108"/>
+                            <ColumnDefinition Width="72"/>
+                            <ColumnDefinition Width="100"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="启用" Foreground="{DynamicResource BrushSub}"
+                                   FontSize="11" VerticalAlignment="Center"/>
+                        <Button Grid.Column="1" x:Name="BtnSrcSortName" Style="{StaticResource SortHeaderBtn}"
+                                Content="名称" Tag="名称" Click="OnModSort"/>
+                        <Button Grid.Column="2" x:Name="BtnSrcSortCategory" Style="{StaticResource SortHeaderBtn}"
+                                Content="分类" Tag="分类" Click="OnModSort"/>
+                        <TextBlock Grid.Column="3" Text="角色" Foreground="{DynamicResource BrushSub}" FontSize="11"/>
+                        <Button Grid.Column="4" x:Name="BtnSrcSortSize" Style="{StaticResource SortHeaderBtn}"
+                                Content="大小" Tag="大小" Click="OnModSort"/>
+                        <TextBlock Grid.Column="5" Text="备注" Foreground="{DynamicResource BrushSub}" FontSize="11"/>
+                    </Grid>
+                </Border>
+
+                <Grid Grid.Row="2">
+                    <ListBox x:Name="ModList" BorderThickness="0" Background="Transparent"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             VirtualizingPanel.IsVirtualizing="True">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="42"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="128"/>
+                                        <ColumnDefinition Width="108"/>
+                                        <ColumnDefinition Width="72"/>
+                                        <ColumnDefinition Width="100"/>
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox Grid.Column="0"
+                                              IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding CategoryText}" Foreground="{DynamicResource BrushSub}"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding CharacterText}" Foreground="{DynamicResource BrushSub}"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Grid.Column="4" Text="{Binding SizeText}" Foreground="{DynamicResource BrushSub}"
+                                               VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="5" Text="{Binding Note}" Foreground="{DynamicResource BrushNote}"
+                                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock x:Name="ModEmpty" Text="这一类还没有 mod。"
+                               Foreground="{DynamicResource BrushFaint}" FontSize="11"
+                               VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,20"
+                               Visibility="Collapsed"/>
+                </Grid>
+
+                <TextBlock Grid.Row="3" Margin="0,6,0,0" Foreground="{DynamicResource BrushFaint}"
+                           FontSize="11" TextWrapping="Wrap"
+                           Text="勾选即启用/禁用，写进 addonlist.txt，与 Mods 页是同一份状态。"/>
+            </Grid>
+        </Grid>
+    </Grid>
+</UserControl>
