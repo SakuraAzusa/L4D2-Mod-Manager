@@ -44,6 +44,8 @@ namespace L4D2ModManager.Views
             NavList.SelectedIndex = 0;
             UpdateSortMarks();
             Loaded += (s, e) => RefreshLaunchState();
+
+
         }
 
         public void SetContext(string gamePath, string steamCmdPath)
@@ -224,7 +226,28 @@ namespace L4D2ModManager.Views
             }
         }
 
-        private async void OnImportPack(object sender, RoutedEventArgs e)
+        private void OnImportArchive(object sender, RoutedEventArgs e)
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "选择插件包（7z / zip）",
+                Filter = "插件包 (*.7z;*.zip)|*.7z;*.zip|所有文件|*.*"
+            };
+            if (dlg.ShowDialog() != true) return;
+            _ = ImportFlowAsync(dlg.FileName);
+        }
+
+        private void OnImportFolder(object sender, RoutedEventArgs e)
+        {
+            var dlg = new OpenFolderDialog
+            {
+                Title = "选择已解压的插件包文件夹（例如 整合插件 或里面的 JS-MODS）"
+            };
+            if (dlg.ShowDialog() != true) return;
+            _ = ImportFlowAsync(dlg.FolderName);
+        }
+
+        private async Task ImportFlowAsync(string path)
         {
             if (string.IsNullOrWhiteSpace(_gamePath))
             {
@@ -232,42 +255,18 @@ namespace L4D2ModManager.Views
                 return;
             }
 
-            var dlg = new OpenFileDialog
-            {
-                Title = "选择插件包（7z / zip）",
-                Filter = "插件包 (*.7z;*.zip)|*.7z;*.zip|所有文件|*.*"
-            };
-            if (dlg.ShowDialog() != true) return;
-
-            string name = Path.GetFileName(dlg.FileName);
-            var confirm = MessageBox.Show(Window.GetWindow(this),
-                $"把「{name}」里的 left4dead2 内容合并到游戏目录？\n\n" +
-                "只覆盖同名文件，覆盖前会备份到管理器的 backup 目录。",
-                "导入插件包", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (confirm != MessageBoxResult.Yes) return;
-
             ImportState.Visibility = Visibility.Visible;
-            ImportState.Text = "准备导入…";
+            ImportState.Text = "正在读取插件包…";
+
+            IProgress<string> progress = new Progress<string>(msg => ImportState.Text = msg);
+            PluginPackSet set = null;
             string password = "";
 
-            for (int attempt = 0; attempt < 3; attempt++)
+            for (int attempt = 0; attempt < 3 && set == null; attempt++)
             {
                 try
                 {
-                    IProgress<string> progress = new Progress<string>(msg => ImportState.Text = msg);
-                    var result = await Task.Run(() => PluginService.Import(
-                        dlg.FileName, _gamePath, password, progress.Report));
-
-                    ImportState.Text = $"导入完成：{result.Packs} 个包 / {result.Files} 个文件" +
-                                       (result.Backups > 0 ? $"，备份 {result.Backups} 个" : "");
-                    RefreshPlugins();
-                    RefreshLaunchState();
-                    RescanRequested?.Invoke();
-                    MessageBox.Show(Window.GetWindow(this),
-                        $"插件包已导入。\n\n写入 {result.Files} 个文件，合并 {result.Packs} 个 left4dead2 目录。" +
-                        (result.Backups > 0 ? $"\n覆盖前备份了 {result.Backups} 个文件：\n{result.BackupDir}" : ""),
-                        "导入完成", MessageBoxButton.OK, MessageBoxImage.Information);
-                    return;
+                    set = await Task.Run(() => PluginService.Open(path, password, progress.Report));
                 }
                 catch (ArchivePasswordException)
                 {
@@ -283,13 +282,71 @@ namespace L4D2ModManager.Views
                 catch (Exception ex)
                 {
                     ImportState.Text = "导入失败";
-                    MessageBox.Show(Window.GetWindow(this), "导入失败：\n" + ex.Message, "导入插件包",
+                    MessageBox.Show(Window.GetWindow(this), "打不开插件包：\n" + ex.Message, "导入插件包",
                         MessageBoxButton.OK, MessageBoxImage.Warning);
                     return;
                 }
             }
 
-            ImportState.Text = "密码错误次数过多，已停止";
+            if (set == null)
+            {
+                ImportState.Text = "密码错误次数过多，已停止";
+                return;
+            }
+
+            try
+            {
+                var packs = set.Packs;
+                List<PluginPack> picked;
+
+                if (packs.Count == 1)
+                {
+                    var p = packs[0];
+                    var confirm = MessageBox.Show(Window.GetWindow(this),
+                        $"发现 1 个包「{p.Name}」（{p.Files} 个文件）。\n\n" +
+                        "把它的内容合并到游戏目录？只覆盖同名文件，覆盖前会备份。",
+                        "导入插件包", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                    if (confirm != MessageBoxResult.Yes)
+                    {
+                        ImportState.Text = "已取消导入";
+                        return;
+                    }
+                    picked = packs;
+                }
+                else
+                {
+                    picked = PackPickerDialog.Pick(Window.GetWindow(this), packs);
+                    if (picked == null)
+                    {
+                        ImportState.Text = "已取消导入";
+                        return;
+                    }
+                }
+
+                var result = await Task.Run(() => PluginService.Import(set, picked, _gamePath, progress.Report));
+
+                ImportState.Text = $"导入完成：{result.Packs} 个包 / {result.Files} 个文件" +
+                                   (result.Backups > 0 ? $"，备份 {result.Backups} 个" : "");
+                RefreshPlugins();
+                RefreshLaunchState();
+                RescanRequested?.Invoke();
+
+                var names = string.Join("\n", picked.Select(p => "· " + p.Name));
+                MessageBox.Show(Window.GetWindow(this),
+                    $"插件包已导入。\n\n装了 {result.Packs} 个包，写入 {result.Files} 个文件：\n{names}" +
+                    (result.Backups > 0 ? $"\n\n覆盖前备份了 {result.Backups} 个文件：\n{result.BackupDir}" : ""),
+                    "导入完成", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                ImportState.Text = "导入失败";
+                MessageBox.Show(Window.GetWindow(this), "导入失败：\n" + ex.Message, "导入插件包",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            finally
+            {
+                set.Dispose();
+            }
         }
 
         // ================= 启动项 =================

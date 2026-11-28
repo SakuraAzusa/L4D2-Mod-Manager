@@ -49,6 +49,36 @@ namespace L4D2ModManager.Core
         public string BackupDir { get; set; }
     }
 
+    /// <summary>插件包里的一个可独立安装的单元（一个含 left4dead2 的目录，或 JSGME 的 JS-MODS 子包）。</summary>
+    public sealed class PluginPack
+    {
+        public string Name { get; set; }
+        public string SourceDir { get; set; }   // 内容直接对应游戏的 left4dead2
+        public int Files { get; set; }
+        public int Plugins { get; set; }        // .smx 数量
+        public bool IsBase { get; set; }        // 含 sourcemod / metamod 平台
+        public bool Selected { get; set; }
+
+        public string Detail =>
+            (IsBase ? "插件平台" : Plugins > 0 ? "插件包" : "资源包") +
+            " · " + Files + " 个文件" +
+            (Plugins > 0 && !IsBase ? "（" + Plugins + " 个 smx）" : "");
+    }
+
+    /// <summary>打开后的插件包集合：可能是压缩包解出来的临时目录，也可能是用户直接选的文件夹。</summary>
+    public sealed class PluginPackSet : IDisposable
+    {
+        public string RootPath { get; set; }
+        public bool Temporary { get; set; }
+        public List<PluginPack> Packs { get; } = new List<PluginPack>();
+
+        public void Dispose()
+        {
+            if (!Temporary || string.IsNullOrEmpty(RootPath)) return;
+            try { Directory.Delete(RootPath, true); } catch { }
+        }
+    }
+
     public sealed class ArchivePasswordException : Exception
     {
         public ArchivePasswordException(string message) : base(message) { }
@@ -147,73 +177,171 @@ namespace L4D2ModManager.Core
         }
 
         /// <summary>
-        /// 导入插件包：解压后把里面所有 left4dead2 目录合并进游戏目录。
-        /// 覆盖前会把原文件备份到 %APPDATA%\L4D2ModManager\backup\。
+        /// 打开插件包：可以是 7z / zip，也可以是已经解压好的文件夹。
+        /// 压缩包会解到临时目录，调用方用完要 Dispose。
         /// </summary>
-        public static PluginImportResult Import(string archive, string gamePath, string password,
-            Action<string> log = null)
+        public static PluginPackSet Open(string path, string password, Action<string> log = null)
         {
-            if (!File.Exists(archive)) throw new FileNotFoundException("找不到压缩包", archive);
-            if (string.IsNullOrWhiteSpace(gamePath)) throw new InvalidOperationException("没有游戏目录");
+            if (Directory.Exists(path))
+            {
+                var set = new PluginPackSet { RootPath = path, Temporary = false };
+                FillPacks(set);
+                return set;
+            }
+
+            if (!File.Exists(path)) throw new FileNotFoundException("找不到插件包", path);
 
             string temp = Path.Combine(Path.GetTempPath(), "l4d2mm_import_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(temp);
             try
             {
-                string ext = Path.GetExtension(archive).ToLowerInvariant();
+                string ext = Path.GetExtension(path).ToLowerInvariant();
                 if (ext == ".7z")
                 {
                     string sevenZip = Find7z() ?? throw new InvalidOperationException(
-                        "没有找到 7z.exe。请安装 7-Zip，或把压缩包解压后导入文件夹。");
-                    Extract7z(sevenZip, archive, temp, password, log);
+                        "没有找到 7z.exe。请安装 7-Zip，或把压缩包解压后改用「导入文件夹」。");
+                    Extract7z(sevenZip, path, temp, password, log);
                 }
                 else if (ext == ".zip")
                 {
                     log?.Invoke("正在解压 zip…");
                     try
                     {
-                        ZipFile.ExtractToDirectory(archive, temp);
+                        ZipFile.ExtractToDirectory(path, temp);
                     }
                     catch (InvalidDataException)
                     {
-                        throw new ArchivePasswordException("这个 zip 有密码或格式不受支持，请解压后重新打包，或改用 7z。");
+                        throw new ArchivePasswordException("这个 zip 有密码或格式不受支持，请解压后用「导入文件夹」。");
                     }
                 }
                 else
                 {
-                    throw new InvalidOperationException("只支持 .7z 和 .zip");
+                    throw new InvalidOperationException("只支持 .7z / .zip，或直接选择解压后的文件夹。");
                 }
 
-                var roots = new List<string>();
-                try
-                {
-                    roots.AddRange(Directory.GetDirectories(temp, "left4dead2", SearchOption.AllDirectories));
-                }
-                catch { }
-                if (roots.Count == 0 && Directory.Exists(Path.Combine(temp, "addons")))
-                    roots.Add(temp);
-
-                if (roots.Count == 0)
-                    throw new InvalidOperationException("压缩包里没有找到 left4dead2 目录，无法判断要装到哪里。");
-
-                string gameL4d2 = Path.Combine(gamePath, "left4dead2");
-                string backupDir = Path.Combine(
-                    AppPaths.BackupDir, "plugin_import_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
-                var result = new PluginImportResult { Packs = roots.Count, BackupDir = backupDir };
-
-                foreach (var root in roots)
-                {
-                    log?.Invoke("正在写入：" + root.Substring(temp.Length).TrimStart('\\'));
-                    CopyTree(root, gameL4d2, backupDir, result);
-                }
-
-                if (result.Backups == 0) result.BackupDir = null;
-                return result;
+                var set = new PluginPackSet { RootPath = temp, Temporary = true };
+                FillPacks(set);
+                return set;
             }
-            finally
+            catch
             {
                 try { Directory.Delete(temp, true); } catch { }
+                throw;
             }
+        }
+
+        /// <summary>找出包内所有可安装单元；多包（JSGME 的 JS-MODS 那种）会逐个列出。</summary>
+        private static void FillPacks(PluginPackSet set)
+        {
+            var dirs = new List<string>();
+            CollectPackDirs(set.RootPath, 0, dirs);
+            if (dirs.Count == 0)
+                throw new InvalidOperationException(
+                    "里面没有找到 left4dead2（或 addons）目录，无法判断要装到哪里。");
+
+            foreach (var dir in dirs)
+            {
+                string rel = Path.GetRelativePath(set.RootPath, dir);
+                string name = rel == "." ? new DirectoryInfo(dir).Name : rel;
+                if (name.EndsWith("\\left4dead2", StringComparison.OrdinalIgnoreCase))
+                    name = name.Substring(0, name.Length - "\\left4dead2".Length);
+                if (string.IsNullOrEmpty(name)) name = new DirectoryInfo(dir).Name;
+
+                // 只显示最后一级目录名：JS-MODS\选-xxx → 选-xxx
+                int cut = name.LastIndexOf('\\');
+                if (cut >= 0) name = name.Substring(cut + 1);
+
+                string src = Directory.Exists(Path.Combine(dir, "left4dead2"))
+                    ? Path.Combine(dir, "left4dead2")
+                    : dir;
+
+                var pack = new PluginPack
+                {
+                    Name = name,
+                    SourceDir = src,
+                    Files = CountFiles(src),
+                    Plugins = CountFiles(Path.Combine(src, "addons", "sourcemod", "plugins"), "*.smx"),
+                    // 平台 = 带 metamod / l4dtoolz；普通插件包只是往 sourcemod 里塞 smx
+                    IsBase = Directory.Exists(Path.Combine(src, "addons", "metamod")) ||
+                             Directory.Exists(Path.Combine(src, "addons", "l4dtoolz"))
+                };
+                set.Packs.Add(pack);
+            }
+
+            // 只有一个包时默认选中；多个包默认只选平台，其余让用户挑
+            if (set.Packs.Count == 1) set.Packs[0].Selected = true;
+            else foreach (var p in set.Packs) p.Selected = p.IsBase;
+        }
+
+        private static void CollectPackDirs(string dir, int depth, List<string> found)
+        {
+            if (depth > 3) return;
+
+            if (Directory.Exists(Path.Combine(dir, "left4dead2")) ||
+                Directory.Exists(Path.Combine(dir, "addons")))
+            {
+                found.Add(dir);
+                return;   // 已经是一个包，不再往里找
+            }
+
+            IEnumerable<string> subs;
+            try { subs = Directory.GetDirectories(dir); }
+            catch { return; }
+
+            foreach (var sub in subs.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+            {
+                string name = Path.GetFileName(sub);
+                if (name.StartsWith("!") || name.StartsWith(".")) continue;   // JSGME 的 !BACKUP / !INSTLOGS
+                if (name.Equals("backup", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("cache", StringComparison.OrdinalIgnoreCase) ||
+                    name.Equals("disabled", StringComparison.OrdinalIgnoreCase)) continue;
+                CollectPackDirs(sub, depth + 1, found);
+            }
+        }
+
+        private static int CountFiles(string dir, string pattern = "*")
+        {
+            try
+            {
+                return Directory.Exists(dir)
+                    ? Directory.GetFiles(dir, pattern, SearchOption.AllDirectories).Length
+                    : 0;
+            }
+            catch { return 0; }
+        }
+
+        /// <summary>把选中的包写进游戏目录；覆盖前按包名分目录备份。</summary>
+        public static PluginImportResult Import(PluginPackSet set, IEnumerable<PluginPack> packs,
+            string gamePath, Action<string> log = null)
+        {
+            if (set == null) throw new InvalidOperationException("插件包没有打开");
+            if (string.IsNullOrWhiteSpace(gamePath)) throw new InvalidOperationException("没有游戏目录");
+
+            var list = packs?.Where(p => p != null).ToList() ?? new List<PluginPack>();
+            if (list.Count == 0) throw new InvalidOperationException("没有勾选任何包");
+
+            string gameL4d2 = Path.Combine(gamePath, "left4dead2");
+            string backupDir = Path.Combine(
+                AppPaths.BackupDir, "plugin_import_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+            var result = new PluginImportResult { BackupDir = backupDir };
+
+            foreach (var pack in list)
+            {
+                log?.Invoke("正在安装：" + pack.Name + "（" + pack.Files + " 个文件）");
+                string tag = SafeFolderName(pack.Name);
+                CopyTree(pack.SourceDir, gameL4d2, Path.Combine(backupDir, tag), result);
+                result.Packs++;
+            }
+
+            if (result.Backups == 0) result.BackupDir = null;
+            return result;
+        }
+
+        private static string SafeFolderName(string name)
+        {
+            foreach (var c in Path.GetInvalidFileNameChars())
+                name = name.Replace(c, '_');
+            return name.Replace('\\', '_').Replace('/', '_');
         }
 
         private static void Extract7z(string exe, string archive, string dest, string password, Action<string> log)

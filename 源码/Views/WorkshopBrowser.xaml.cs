@@ -19,7 +19,6 @@ namespace L4D2ModManager.Views
         private int _page = 1;
         private bool _busy;
         private bool _pendingReload;
-        private bool _loadedOnce;
         private CancellationTokenSource _cts;
 
         private const int MaxPage = 99;
@@ -29,12 +28,9 @@ namespace L4D2ModManager.Views
         public WorkshopBrowser()
         {
             InitializeComponent();
-            Loaded += (s, e) =>
-            {
-                if (_loadedOnce) return;
-                _loadedOnce = true;
-                _ = LoadPageAsync();
-            };
+            StatusText.Text = "点「浏览热门」或输入关键词搜索，才会连接 Steam 社区。";
+            DetailTitle.Text = "还没选条目";
+            DetailMeta.Text = "开始浏览后，这里显示简介、订阅数和大小。";
             Unloaded += (s, e) => { _cts?.Cancel(); DetachDetail(); };
         }
 
@@ -62,15 +58,21 @@ namespace L4D2ModManager.Views
             _busy = true;
             _cts?.Cancel();
             _cts = new CancellationTokenSource();
+            EmptyPanel.Visibility = Visibility.Collapsed;
             SetBusy(true, "正在从 Steam 获取创意工坊列表…");
 
             int page = _page;
             string keyword = SearchBox.Text;
             string sort = SortKey();
+            var token = _cts.Token;
+
+            // 网络不好时别干等 10 分钟：单次列表请求 25 秒就放弃
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(25));
 
             try
             {
-                var items = await WorkshopService.BrowseAsync(keyword, sort, page, _cts.Token);
+                var items = await WorkshopService.BrowseAsync(keyword, sort, page, timeout.Token);
                 _items = items;
                 ItemList.ItemsSource = _items;
                 if (_page == page) PageBox.Text = page.ToString();
@@ -78,15 +80,27 @@ namespace L4D2ModManager.Views
                     ? $"本页 {items.Count} 个，选中查看详情。"
                     : "没有找到条目，换个关键词或翻页。";
                 if (items.Count > 0) ItemList.SelectedIndex = 0;
-                _ = LoadThumbsAsync(items, _cts.Token);
+                _ = LoadThumbsAsync(items, token);
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+                if (token.IsCancellationRequested) return;   // 页面关掉或又发了新请求
+                StatusText.Text = "请求超时：连不上 Steam 社区。";
+                if (_items.Count == 0) EmptyPanel.Visibility = Visibility.Visible;
+                MessageBox.Show(Window.GetWindow(this),
+                    "等了 25 秒还没连上 Steam 创意工坊。\n\n" +
+                    "先确认浏览器能打开 steamcommunity.com。用加速器时把本程序加进加速规则，" +
+                    "或临时切成全局模式再试。",
+                    "网络超时", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
             catch (Exception ex)
             {
                 StatusText.Text = "获取失败：" + ex.Message;
+                if (_items.Count == 0) EmptyPanel.Visibility = Visibility.Visible;
                 MessageBox.Show(Window.GetWindow(this),
                     "无法访问 Steam 创意工坊：\n" + ex.Message +
-                    "\n\n如果开了加速器，请切到「路由模式」，或让管理器走系统代理。",
+                    "\n\n需要能打开 steamcommunity.com。用加速器时，把本程序加进加速规则，" +
+                    "或临时切成全局模式再试；没加速器就检查系统代理能不能访问。",
                     "网络错误", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally
@@ -126,6 +140,8 @@ namespace L4D2ModManager.Views
         }
 
         private void OnSearch(object sender, RoutedEventArgs e) => GoFirstPage();
+
+        private void OnBrowse(object sender, RoutedEventArgs e) => GoFirstPage();
 
         private void OnSearchKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {

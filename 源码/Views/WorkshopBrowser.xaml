@@ -76,33 +76,48 @@
             <Border Grid.Column="0" Background="Transparent" CornerRadius="8"
                     BorderBrush="{DynamicResource BrushBorder}" BorderThickness="0,0,1,0"
                     Padding="0,0,6,0" Margin="0,0,8,0">
-                <ListBox x:Name="ItemList" SelectionChanged="OnItemSelected"
-                         ScrollViewer.VerticalScrollBarVisibility="Auto">
-                    <ListBox.ItemTemplate>
-                        <DataTemplate>
-                            <Grid Margin="0,2">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="96"/>
-                                    <ColumnDefinition Width="*"/>
-                                </Grid.ColumnDefinitions>
-                                <Border Width="96" Height="54" CornerRadius="5" ClipToBounds="True"
-                                        Background="{DynamicResource BrushEditorBg}">
-                                    <Image Source="{Binding ThumbPath}" Stretch="UniformToFill"/>
-                                </Border>
-                                <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
-                                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"
-                                               MaxHeight="34" TextWrapping="Wrap"/>
-                                    <WrapPanel Margin="0,4,0,0">
-                                        <TextBlock Text="{Binding SubsText}" FontSize="11"
-                                                   Foreground="{DynamicResource BrushSub}" Margin="0,0,8,0"/>
-                                        <TextBlock Text="{Binding SizeText}" FontSize="11"
-                                                   Foreground="{DynamicResource BrushSub}"/>
-                                    </WrapPanel>
-                                </StackPanel>
-                            </Grid>
-                        </DataTemplate>
-                    </ListBox.ItemTemplate>
-                </ListBox>
+                <Grid>
+                    <ListBox x:Name="ItemList" SelectionChanged="OnItemSelected"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Margin="0,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="96"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="96" Height="54" CornerRadius="5" ClipToBounds="True"
+                                            Background="{DynamicResource BrushEditorBg}">
+                                        <Image Source="{Binding ThumbPath}" Stretch="UniformToFill"/>
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                                                   MaxHeight="34" TextWrapping="Wrap"/>
+                                        <WrapPanel Margin="0,4,0,0">
+                                            <TextBlock Text="{Binding SubsText}" FontSize="11"
+                                                       Foreground="{DynamicResource BrushSub}" Margin="0,0,8,0"/>
+                                            <TextBlock Text="{Binding SizeText}" FontSize="11"
+                                                       Foreground="{DynamicResource BrushSub}"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <!-- 未开始浏览：不联网，等用户点 -->
+                    <StackPanel x:Name="EmptyPanel" VerticalAlignment="Center" HorizontalAlignment="Center"
+                                Margin="16,0,16,20">
+                        <TextBlock Text="还没开始浏览" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource BrushSub}" HorizontalAlignment="Center"/>
+                        <TextBlock Text="管理器和 Steam 社区断开着，要看列表时才连。"
+                                   FontSize="11" Foreground="{DynamicResource BrushFaint}"
+                                   TextWrapping="Wrap" TextAlignment="Center" MaxWidth="240"
+                                   Margin="0,6,0,0"/>
+                        <Button Content="浏览热门 mod" Click="OnBrowse" Style="{StaticResource AccentButton}"
+                                MinWidth="112" Margin="0,12,0,0" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                </Grid>
             </Border>
 
             <Border Grid.Column="1" Background="{DynamicResource BrushPanel}" CornerRadius="8"

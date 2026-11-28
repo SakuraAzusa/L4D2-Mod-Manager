@@ -53,7 +53,10 @@
                         BorderThickness="0,0,0,1">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Content="导入插件包…" Click="OnImportPack" Style="{StaticResource AccentButton}" MinWidth="104"/>
+                            <Button Content="导入压缩包…" Click="OnImportArchive" Style="{StaticResource AccentButton}"
+                                    MinWidth="0" Padding="12,0"/>
+                            <Button Content="导入文件夹…" Click="OnImportFolder" Margin="8,0,0,0"
+                                    MinWidth="0" Padding="12,0"/>
                             <Button Content="打开目录" Click="OnOpenPluginsDir" Margin="8,0,0,0" MinWidth="0"/>
                             <Button Content="刷新" Click="OnRefreshPlugins" Margin="8,0,0,0" MinWidth="0" Padding="10,0"/>
                         </StackPanel>

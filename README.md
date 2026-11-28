@@ -8,7 +8,7 @@
 
 扫描本地 addons 与创意工坊 VPK，看预览、分类、勾选启停；顺手管 SourceMod 插件、浏览下载工坊内容、编辑 cfg。
 
-![version](https://img.shields.io/badge/version-v1.0.14-c0392b)
+![version](https://img.shields.io/badge/version-v1.0.15-c0392b)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-2f80ed)
 ![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)
 ![license](https://img.shields.io/badge/license-MIT-2ea44f)
@@ -59,13 +59,15 @@ L4D2 的 mod 一多，`left4dead2\addons` 和 `addons\workshop` 就会变成几�
 ### 来源：本机已有的东西
 
 - **外部插件**：扫描 SourceMod 的 `plugins` 与 `plugins/disabled`，勾选即启停；显示 SourceMod / MetaMod 是否装好
-- **导入插件包**：支持 7z / zip（含加密包），自动把包内的 `left4dead2` 合并进游戏目录，覆盖前备份
+- **导入插件包**：支持 7z / zip（含加密包），也可以直接选解压好的文件夹；整合包里如果是多个独立子包（JSGME 的 `JS-MODS` 那种），会列出来让你勾选，默认只勾插件平台
 - **启动项**：读取 Steam `localconfig.vdf`，一键给 L4D2 加/去 `-insecure`；Steam 运行时拒绝写入，避免被覆盖
 - **本地 addons / 本地工坊**：与 Mods 页同一套列样式，直接在这页看本机已有的 mod 并启停
 
 ### 创意工坊：浏览与下载
 
 - 仿创意工坊的浏览界面：缩略图列表 + 大图详情 + 简介，显示订阅数、大小、物品 ID
+- 进页面不会自动联网，点「浏览热门」或输入关键词搜索才开始请求；工具栏的刷新也是手动触发
+- 网络不好时单次请求 25 秒超时并提示，不会一直卡在"正在获取"
 - 关键词搜索、热门/最新/好评/订阅最多排序、翻页
 - 一键下载到 `left4dead2\addons`：优先官方直链，没有直链可走 SteamCMD 兜底
 - 下载完自动刷新 Mods 列表
@@ -147,6 +149,7 @@ dotnet publish -c Release -r win-x64 --self-contained false `
    │  ├─ SourcePage          来源：外部插件、本地 mod 列表、启动项
    │  ├─ WorkshopPage        创意工坊独立页
    │  ├─ WorkshopBrowser     工坊列表 / 详情 / 下载
+   │  ├─ PackPickerDialog    整合包多选安装
    │  ├─ FirstRunDialog      首次启动提示
    │  └─ PasswordDialog      加密插件包密码输入
    ├─ Themes\                Dark.xaml / Light.xaml
@@ -180,6 +183,9 @@ dotnet publish -c Release -r win-x64 --self-contained false `
 
 **Q：工坊下载失败？**
 部分物品没有公开直链，需要 SteamCMD 兜底；先点「准备 SteamCMD」，再重试下载。网络不通时也可能失败。
+
+**Q：整合插件包导进去，是不是所有可选插件都会开？**
+不会。压缩包里有几个独立子包就会列几个（例如 `JS-MODS` 里的 `插件平台`、`选-…`、`修正-…`），默认只勾插件平台，其余自己选。装多了想关掉，在 来源 页取消勾选就行——只是把 `.smx` 移到 `plugins/disabled`，不删文件。
 
 **Q：支持正版以外的版本吗？**
 只按标准 Steam 目录结构（`steamapps\common\Left 4 Dead 2`）工作，其他版本未测试。
