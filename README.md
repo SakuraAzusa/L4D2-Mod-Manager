@@ -8,7 +8,7 @@
 
 扫描本地 addons 与创意工坊 VPK，看预览、分类、勾选启停；顺手管 SourceMod 插件、浏览下载工坊内容、编辑 cfg。
 
-![version](https://img.shields.io/badge/version-v1.0.13-c0392b)
+![version](https://img.shields.io/badge/version-v1.0.14-c0392b)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-2f80ed)
 ![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)
 ![license](https://img.shields.io/badge/license-MIT-2ea44f)

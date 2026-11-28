@@ -18,8 +18,11 @@ namespace L4D2ModManager.Views
         private WorkshopItem _detailItem;
         private int _page = 1;
         private bool _busy;
+        private bool _pendingReload;
         private bool _loadedOnce;
         private CancellationTokenSource _cts;
+
+        private const int MaxPage = 99;
 
         public event EventHandler Downloaded;
 
@@ -54,18 +57,23 @@ namespace L4D2ModManager.Views
 
         private async Task LoadPageAsync()
         {
-            if (_busy) return;
+            if (!IsLoaded) return;
+            if (_busy) { _pendingReload = true; return; }
             _busy = true;
             _cts?.Cancel();
             _cts = new CancellationTokenSource();
             SetBusy(true, "正在从 Steam 获取创意工坊列表…");
 
+            int page = _page;
+            string keyword = SearchBox.Text;
+            string sort = SortKey();
+
             try
             {
-                var items = await WorkshopService.BrowseAsync(SearchBox.Text, SortKey(), _page, _cts.Token);
+                var items = await WorkshopService.BrowseAsync(keyword, sort, page, _cts.Token);
                 _items = items;
                 ItemList.ItemsSource = _items;
-                PageText.Text = "第 " + _page + " 页";
+                if (_page == page) PageBox.Text = page.ToString();
                 StatusText.Text = items.Count > 0
                     ? $"本页 {items.Count} 个，选中查看详情。"
                     : "没有找到条目，换个关键词或翻页。";
@@ -85,6 +93,11 @@ namespace L4D2ModManager.Views
             {
                 _busy = false;
                 SetBusy(false, null);
+                if (_pendingReload)
+                {
+                    _pendingReload = false;
+                    if (IsLoaded) _ = LoadPageAsync();
+                }
             }
         }
 
@@ -112,23 +125,24 @@ namespace L4D2ModManager.Views
             if (text != null) StatusText.Text = text;
         }
 
-        private void OnSearch(object sender, RoutedEventArgs e)
-        {
-            _page = 1;
-            _ = LoadPageAsync();
-        }
+        private void OnSearch(object sender, RoutedEventArgs e) => GoFirstPage();
 
         private void OnSearchKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
         {
             if (e.Key != System.Windows.Input.Key.Enter) return;
-            _page = 1;
-            _ = LoadPageAsync();
+            GoFirstPage();
         }
 
         private void OnSortChanged(object sender, SelectionChangedEventArgs e)
         {
             if (!IsLoaded) return;
+            GoFirstPage();
+        }
+
+        private void GoFirstPage()
+        {
             _page = 1;
+            PageBox.Text = "1";
             _ = LoadPageAsync();
         }
 
@@ -136,14 +150,74 @@ namespace L4D2ModManager.Views
 
         private void OnPrevPage(object sender, RoutedEventArgs e)
         {
-            if (_page <= 1) return;
+            _page = ReadPageBox();
+            if (_page <= 1) { PageBox.Text = "1"; return; }
             _page--;
+            PageBox.Text = _page.ToString();
             _ = LoadPageAsync();
         }
 
         private void OnNextPage(object sender, RoutedEventArgs e)
         {
+            _page = ReadPageBox();
+            if (_page >= MaxPage) { PageBox.Text = MaxPage.ToString(); return; }
             _page++;
+            PageBox.Text = _page.ToString();
+            _ = LoadPageAsync();
+        }
+
+        // 只允许输入数字
+        private void OnPagePreviewInput(object sender, System.Windows.Input.TextCompositionEventArgs e)
+        {
+            e.Handled = !e.Text.All(char.IsDigit);
+        }
+
+        // 首次点进页码框即全选，便于直接覆盖输入
+        private void OnPagePreviewMouseDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (PageBox.IsKeyboardFocusWithin) return;
+            PageBox.Focus();
+            PageBox.SelectAll();
+            e.Handled = true;
+        }
+
+        private void OnPageKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key != System.Windows.Input.Key.Enter) return;
+            e.Handled = true;
+            CommitPage();
+        }
+
+        private void OnPageGotFocus(object sender, System.Windows.Input.KeyboardFocusChangedEventArgs e)
+        {
+            PageBox.SelectAll();
+        }
+
+        private void OnPageLostFocus(object sender, System.Windows.Input.KeyboardFocusChangedEventArgs e)
+        {
+            // 点到翻页按钮时先只同步页码，交给按钮的加减逻辑去跳转，避免多拉一次列表
+            if (e.NewFocus is DependencyObject next && PagerPanel.IsAncestorOf(next))
+            {
+                _page = ReadPageBox();
+                PageBox.Text = _page.ToString();
+                return;
+            }
+            CommitPage();
+        }
+
+        // 读输入框并夹到 1-99，非法时返回当前页
+        private int ReadPageBox()
+        {
+            if (!int.TryParse(PageBox.Text?.Trim(), out int p)) return _page;
+            return Math.Max(1, Math.Min(MaxPage, p));
+        }
+
+        private void CommitPage()
+        {
+            int p = ReadPageBox();
+            PageBox.Text = p.ToString();
+            if (p == _page) return;
+            _page = p;
             _ = LoadPageAsync();
         }
 
