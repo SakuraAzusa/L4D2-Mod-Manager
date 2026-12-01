@@ -43,6 +43,7 @@ namespace L4D2ModManager
         private ScanResult _lastScan;
         private string _bgLoadedPath;
         private string _version = "1.0.0";
+        private const int RecentDays = 7;
 
         public MainWindow()
         {
@@ -55,6 +56,7 @@ namespace L4D2ModManager
             SourcePage.SourceSelected += OnSourceSelected;
             SourcePage.RescanRequested += async () => await ReloadAsync();
             WorkshopPage.Downloaded += async (s, e) => await ReloadAsync();
+            WorkshopPage.AddonsOnlyRequested += OnWorkshopAddonsOnlyRequested;
         }
 
         private void ShowVersion()
@@ -337,6 +339,13 @@ namespace L4D2ModManager
                 Group = "常用", GroupOrder = groupOrder, SortOrder = sortOrder++
             });
 
+            int recent = _mods.Count(IsRecentlyAdded);
+            items.Add(new CategoryFilter
+            {
+                Name = "最近加入", Key = "recent", Count = recent,
+                Group = "常用", GroupOrder = groupOrder, SortOrder = sortOrder++
+            });
+
             void AddGroup(string group, params string[] keys)
             {
                 int order = groupOrder++;
@@ -430,6 +439,86 @@ namespace L4D2ModManager
             UpdateStatus();
         }
 
+        // ================= 拖 VPK 进窗口 =================
+
+        private string DropTargetAddonsDir => _lastScan?.AddonsDir
+            ?? (string.IsNullOrEmpty(_gamePath) ? null : Path.Combine(_gamePath, "left4dead2", "addons"));
+
+        private void OnWindowDragOver(object sender, DragEventArgs e)
+        {
+            // 不是文件拖放（例如往搜索框里拖文本）就交给控件自己处理
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+
+            e.Handled = true;
+            if (string.IsNullOrEmpty(DropTargetAddonsDir))
+            {
+                e.Effects = DragDropEffects.None;
+                return;
+            }
+
+            var paths = (string[])e.Data.GetData(DataFormats.FileDrop);
+            if (ModImportService.CollectVpkFiles(paths).Count == 0)
+            {
+                e.Effects = DragDropEffects.None;
+                return;
+            }
+
+            e.Effects = DragDropEffects.Copy;
+            StatusText.Text = "松开鼠标，把 VPK 放进 addons（同名不覆盖，重名的自动加序号）";
+        }
+
+        private void OnWindowDragLeave(object sender, DragEventArgs e) => UpdateStatus();
+
+        private async void OnWindowDrop(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            e.Handled = true;
+
+            string addons = DropTargetAddonsDir;
+            if (string.IsNullOrEmpty(addons))
+            {
+                MessageBox.Show(this, "还没找到游戏目录，先在 Mods 页选一下 Left 4 Dead 2 的安装目录。",
+                    "加入 mod", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            var paths = (string[])e.Data.GetData(DataFormats.FileDrop);
+            ModImportResult result;
+            try
+            {
+                result = ModImportService.Import(paths, addons);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "加入失败：\n" + ex.Message, "加入 mod",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (result.Total == 0)
+            {
+                StatusText.Text = "拖进来的东西里没有 .vpk 文件。";
+                return;
+            }
+
+            await ReloadAsync();
+
+            var parts = new List<string>();
+            if (result.Added.Count > 0) parts.Add($"加入 {result.Added.Count} 个");
+            if (result.Duplicated.Count > 0) parts.Add($"已存在 {result.Duplicated.Count} 个");
+            if (result.Invalid.Count > 0) parts.Add($"不是 VPK {result.Invalid.Count} 个");
+            if (result.Failed.Count > 0) parts.Add($"失败 {result.Failed.Count} 个");
+
+            string names = result.Added.Count > 0
+                ? "　|　" + string.Join("、", result.Added.Take(3)) + (result.Added.Count > 3 ? " 等" : "")
+                : "";
+            StatusText.Text = "拖入完成：" + string.Join("，", parts) + names;
+
+            if (result.Failed.Count > 0)
+                MessageBox.Show(this, "这些文件没能复制进来：\n\n" + string.Join("\n", result.Failed),
+                    "加入 mod", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
         private void OnClearSourceFilter(object sender, RoutedEventArgs e)
         {
             _sourceFilter = null;
@@ -444,6 +533,7 @@ namespace L4D2ModManager
             BtnSortName.Content = _sortMode == "名称" ? "名称" + Arrow(_sortDir) : "名称";
             BtnSortCategory.Content = _sortMode == "分类" ? "分类" + Arrow(_sortDir) : "分类";
             BtnSortSize.Content = _sortMode == "大小" ? "大小" + Arrow(_sortDir) : "大小";
+            BtnSortAdded.Content = _sortMode == "加入时间" ? "加入" + Arrow(_sortDir) : "加入";
         }
 
         private void OnHeaderSort(object sender, RoutedEventArgs e)
@@ -461,7 +551,7 @@ namespace L4D2ModManager
             else
             {
                 _sortMode = mode;
-                _sortDir = mode == "大小"
+                _sortDir = mode == "大小" || mode == "加入时间"
                     ? System.ComponentModel.ListSortDirection.Descending
                     : System.ComponentModel.ListSortDirection.Ascending;
             }
@@ -476,12 +566,18 @@ namespace L4D2ModManager
             ApplySort();
         }
 
+        /// <summary>最近 <see cref="RecentDays"/> 天进入 addons 的 mod。</summary>
+        private static bool IsRecentlyAdded(ModItem mod) =>
+            mod.AddedTime > new DateTime(2000, 1, 1) &&
+            (DateTime.Now - mod.AddedTime).TotalDays <= RecentDays;
+
         private bool FilterMod(object obj)
         {
             if (!(obj is ModItem m)) return false;
 
             if (_sourceFilter == "src:local" && m.IsWorkshop) return false;
             if (_sourceFilter == "src:workshop" && !m.IsWorkshop) return false;
+            if ((CategoryList?.SelectedItem as CategoryFilter)?.Key == "recent" && !IsRecentlyAdded(m)) return false;
 
             var cat = CategoryList?.SelectedItem as CategoryFilter;
             if (cat != null && !string.IsNullOrEmpty(cat.Key))
@@ -534,6 +630,9 @@ namespace L4D2ModManager
                         break;
                     case "大小":
                         r = a.SizeBytes.CompareTo(b.SizeBytes);
+                        break;
+                    case "加入时间":
+                        r = a.AddedTime.CompareTo(b.AddedTime);
                         break;
                     case "启用状态":
                         r = a.Enabled == b.Enabled
@@ -594,7 +693,7 @@ namespace L4D2ModManager
             if (SortBox?.SelectedItem is ComboBoxItem it && it.Content is string s && s.Length > 0)
             {
                 _sortMode = s;
-                _sortDir = s == "大小"
+                _sortDir = s == "大小" || s == "加入时间"
                     ? System.ComponentModel.ListSortDirection.Descending
                     : System.ComponentModel.ListSortDirection.Ascending;
             }
@@ -1063,23 +1162,26 @@ namespace L4D2ModManager
             }
         }
 
-        private async System.Threading.Tasks.Task EnableAddonsOnlyAsync()
+        private async System.Threading.Tasks.Task EnableAddonsOnlyAsync(bool confirm = true, bool reload = true)
         {
             var ws = _mods.Where(m => m.IsWorkshop).ToList();
-            if (ws.Count == 0)
+            if (ws.Count == 0 && confirm)
             {
                 MessageBox.Show(this, "当前没有创意工坊 mod，本来就是只读 addons。", "仅本地读取");
                 SyncAddonsOnlyToggle();
                 return;
             }
 
-            int subscribed = WorkshopAcf.ReadSubscribed(_gamePath).Count;
-            var r = MessageBox.Show(this,
-                $"把所有 {ws.Count} 个创意工坊 VPK 在 addonlist 里设为禁用，游戏启动后只挂载 addons 根目录的 VPK。\n\n" +
-                $"只改配置：不移动、不删除任何文件，也不用去 Steam 取消订阅（当前订阅表里还有 {subscribed} 项）。\n" +
-                "Steam 仍会做常规校验；只有工坊文件被删掉时，它才会补下载。随时可以关掉这个开关恢复原状。\n\n继续吗？",
-                "开启仅本地读取", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (r != MessageBoxResult.Yes) { SyncAddonsOnlyToggle(); return; }
+            if (confirm)
+            {
+                int subscribed = WorkshopAcf.ReadSubscribed(_gamePath).Count;
+                var r = MessageBox.Show(this,
+                    $"把所有 {ws.Count} 个创意工坊 VPK 在 addonlist 里设为禁用，游戏启动后只挂载 addons 根目录的 VPK。\n\n" +
+                    $"只改配置：不移动、不删除任何文件，也不用去 Steam 取消订阅（当前订阅表里还有 {subscribed} 项）。\n" +
+                    "Steam 仍会做常规校验；只有工坊文件被删掉时，它才会补下载。随时可以关掉这个开关恢复原状。\n\n继续吗？",
+                    "开启仅本地读取", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (r != MessageBoxResult.Yes) { SyncAddonsOnlyToggle(); return; }
+            }
 
             BtnAddonsOnly.IsEnabled = false;
             SetBusy("正在禁用创意工坊挂载…");
@@ -1108,10 +1210,24 @@ namespace L4D2ModManager
             if (backup != null) _backupDone = true;
 
             BtnAddonsOnly.IsEnabled = true;
-            await ReloadAsync();
+            if (reload) await ReloadAsync();
+            else SyncAddonsOnlyToggle();
             StatusText.Text = $"仅本地读取已开启：工坊 {ws.Count} 个全部禁用" +
                               (pre > 0 ? $"，预置 {pre} 个待落地订阅项。" : "。") +
                               "（文件都在，没有退订要求）";
+        }
+
+        /// <summary>给工坊页用：批量下载完直接开启「仅本地读取」，不再弹第二次确认。</summary>
+        public async System.Threading.Tasks.Task TurnOnAddonsOnlyAsync()
+        {
+            if (_settings == null || _addonList == null) return;
+            await EnableAddonsOnlyAsync(confirm: false, reload: false);
+        }
+
+        private async void OnWorkshopAddonsOnlyRequested(object sender, EventArgs e)
+        {
+            await ReloadAsync();
+            await TurnOnAddonsOnlyAsync();
         }
 
         private async System.Threading.Tasks.Task DisableAddonsOnlyAsync()

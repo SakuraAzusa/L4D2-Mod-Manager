@@ -94,6 +94,19 @@
                                         <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"
                                                    MaxHeight="34" TextWrapping="Wrap"/>
                                         <WrapPanel Margin="0,4,0,0">
+                                            <TextBlock Text="已订阅" FontSize="10" Margin="0,0,8,0"
+                                                       Foreground="{DynamicResource BrushAccent}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsSubscribed}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                             <TextBlock Text="{Binding SubsText}" FontSize="11"
                                                        Foreground="{DynamicResource BrushSub}" Margin="0,0,8,0"/>
                                             <TextBlock Text="{Binding SizeText}" FontSize="11"

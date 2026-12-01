@@ -100,6 +100,7 @@ namespace L4D2ModManager.Core
 
         private static ModItem BuildMod(string full, bool workshop, AddonListFile addonList, string cacheDir)
         {
+            var info = new FileInfo(full);
             var item = new ModItem
             {
                 FullPath = full,
@@ -107,7 +108,8 @@ namespace L4D2ModManager.Core
                 FileName = Path.GetFileName(full),
                 Id = Path.GetFileNameWithoutExtension(full),
                 AddonListKey = (workshop ? "workshop\\" : "") + Path.GetFileName(full),
-                SizeBytes = new FileInfo(full).Length,
+                SizeBytes = info.Length,
+                AddedTime = FileAddedTime(info),
             };
 
             string addonInfo = null;
@@ -191,6 +193,20 @@ namespace L4D2ModManager.Core
             }
 
             return item;
+        }
+
+        /// <summary>文件落进 addons 的时间：优先创建时间；取不到（或明显异常）退回修改时间。</summary>
+        private static DateTime FileAddedTime(FileInfo info)
+        {
+            try
+            {
+                var created = info.CreationTime;
+                if (created > new DateTime(2000, 1, 1)) return created;
+            }
+            catch { }
+
+            try { return info.LastWriteTime; }
+            catch { return DateTime.MinValue; }
         }
 
         private static byte[] TryReadImage(VpkReader vpk)

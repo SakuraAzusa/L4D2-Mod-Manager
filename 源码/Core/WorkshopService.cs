@@ -16,6 +16,7 @@ namespace L4D2ModManager.Core
     public sealed class WorkshopItem : System.ComponentModel.INotifyPropertyChanged
     {
         private string _thumbPath;
+        private bool _isSubscribed;
         public string Id { get; set; }
         public string Title { get; set; } = "";
         public string Description { get; set; } = "";
@@ -26,6 +27,25 @@ namespace L4D2ModManager.Core
         public int Subscriptions { get; set; }
         public string Creator { get; set; }
         public int FileType { get; set; }
+
+        /// <summary>是否在本机 Steam 的订阅清单里（读本地文件得来，不代表 Steam 服务器状态）。</summary>
+        public bool IsSubscribed
+        {
+            get => _isSubscribed;
+            set
+            {
+                if (_isSubscribed == value) return;
+                _isSubscribed = value;
+                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsSubscribed)));
+            }
+        }
+
+        /// <summary>订阅时间（本地清单里的 time_subscribed），0 表示未知。</summary>
+        public long TimeSubscribed { get; set; }
+
+        /// <summary>Steam 清单里标了 disabled_locally（客户端里关掉了这个条目）。</summary>
+        public bool DisabledLocally { get; set; }
+
         public string ThumbPath
         {
             get => _thumbPath;
@@ -43,6 +63,9 @@ namespace L4D2ModManager.Core
         public string DescriptionText => BbCode.ToPlain(Description);
         public string TypeText => FileType == 2 ? "合集" : "物品";
         public string PreviewUrlOrEmpty => PreviewUrl ?? "";
+        public string SubscribedOnText => TimeSubscribed <= 0
+            ? ""
+            : DateTimeOffset.FromUnixTimeSeconds(TimeSubscribed).LocalDateTime.ToString("yyyy-MM-dd");
     }
 
     /// <summary>Steam 创意工坊：列表抓取、详情、下载（优先官方直链，其次 SteamCMD）。</summary>
@@ -90,22 +113,31 @@ namespace L4D2ModManager.Core
         public static async Task<List<WorkshopItem>> GetDetailsAsync(IEnumerable<string> ids,
             CancellationToken ct = default)
         {
-            var list = ids.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().Take(50).ToList();
+            // 订阅清单可能上百条，别在这里截断；每批 25 个请求，接口本身扛得住
+            var list = ids.Where(x => !string.IsNullOrWhiteSpace(x)).Distinct().Take(400).ToList();
             var result = new Dictionary<string, WorkshopItem>(StringComparer.Ordinal);
+            string lastError = null;
+
+            // HttpClient 的超时是 10 分钟，这里单独给 30 秒：断网时别让「补详情」一直转圈
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(30));
+            CancellationToken token = deadline.Token;
+
             foreach (var chunk in Chunk(list, 25))
             {
-                var pairs = new List<KeyValuePair<string, string>>
+                string json = null;
+                for (int attempt = 0; attempt < 2; attempt++)
                 {
-                    new KeyValuePair<string, string>("itemcount", chunk.Count.ToString())
-                };
-                for (int i = 0; i < chunk.Count; i++)
-                    pairs.Add(new KeyValuePair<string, string>($"publishedfileids[{i}]", chunk[i]));
+                    json = await RequestDetailsJsonAsync(chunk, token).ConfigureAwait(false);
+                    if (IsJson(json)) break;
+                    await Task.Delay(400, token).ConfigureAwait(false);   // 被限流时会返回空/HTML，等一下再试一次
+                }
+                if (!IsJson(json))
+                {
+                    lastError = "Steam 返回了空响应或非 JSON（常见于被限流），稍后再试。";
+                    continue;
+                }
 
-                using var content = new FormUrlEncodedContent(pairs);
-                using var resp = await Http.PostAsync(
-                    "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/", content, ct)
-                    .ConfigureAwait(false);
-                string json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 using var doc = JsonDocument.Parse(json);
                 if (!doc.RootElement.TryGetProperty("response", out var r) ||
                     !r.TryGetProperty("publishedfiledetails", out var arr)) continue;
@@ -130,11 +162,34 @@ namespace L4D2ModManager.Core
                 }
             }
 
+            // 一条都没拿到才算失败；个别批次出错就跳过，别让整页空掉
+            if (result.Count == 0 && lastError != null && list.Count > 0)
+                throw new InvalidOperationException(lastError);
+
             var ordered = new List<WorkshopItem>();
             foreach (var id in list)
                 if (result.TryGetValue(id, out var it)) ordered.Add(it);
             return ordered;
         }
+
+        private static async Task<string> RequestDetailsJsonAsync(List<string> chunk, CancellationToken ct)
+        {
+            var pairs = new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>("itemcount", chunk.Count.ToString())
+            };
+            for (int i = 0; i < chunk.Count; i++)
+                pairs.Add(new KeyValuePair<string, string>("publishedfileids[" + i + "]", chunk[i]));
+
+            using var content = new FormUrlEncodedContent(pairs);
+            using var resp = await Http.PostAsync(
+                "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/", content, ct)
+                .ConfigureAwait(false);
+            return await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        }
+
+        private static bool IsJson(string text) =>
+            !string.IsNullOrWhiteSpace(text) && text.TrimStart().StartsWith("{", StringComparison.Ordinal);
 
         private static IEnumerable<List<string>> Chunk(List<string> src, int size)
         {
@@ -195,18 +250,27 @@ namespace L4D2ModManager.Core
             {
                 progress?.Report("直链下载中：" + item.Title);
                 string tmp = Path.Combine(targetDir, safeName + ".part");
-                using (var resp = await Http.GetAsync(item.FileUrl, HttpCompletionOption.ResponseHeadersRead, ct)
-                           .ConfigureAwait(false))
+                try
                 {
-                    resp.EnsureSuccessStatusCode();
-                    await using var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None);
-                    await resp.Content.CopyToAsync(fs, ct).ConfigureAwait(false);
-                }
+                    using (var resp = await Http.GetAsync(item.FileUrl, HttpCompletionOption.ResponseHeadersRead, ct)
+                               .ConfigureAwait(false))
+                    {
+                        resp.EnsureSuccessStatusCode();
+                        await using var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None);
+                        await resp.Content.CopyToAsync(fs, ct).ConfigureAwait(false);
+                    }
 
-                ValidateVpk(tmp);
-                string final = Path.Combine(targetDir, safeName);
-                File.Move(tmp, final, true);
-                return final;
+                    ValidateVpk(tmp);
+                    string final = Path.Combine(targetDir, safeName);
+                    File.Move(tmp, final, true);
+                    return final;
+                }
+                catch
+                {
+                    // 取消或校验失败时别留下半截 .part
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                    throw;
+                }
             }
 
             // 无直链：SteamCMD

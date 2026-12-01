@@ -29,6 +29,9 @@ namespace L4D2ModManager.Core
         public bool ParseFailed { get; set; }
         public bool IsLocalCopy { get; set; }
 
+        /// <summary>文件落进 addons 的时间（取创建时间，取不到退回修改时间）。</summary>
+        public DateTime AddedTime { get; set; }
+
         public bool Enabled
         {
             get => _enabled;
@@ -46,8 +49,24 @@ namespace L4D2ModManager.Core
         public string CharacterText => Characters.Count > 0 ? string.Join("、", Characters) : "—";
         public string SizeText => FormatSize(SizeBytes);
         public string StateText => Enabled ? "启用" : "禁用";
+        public string AddedText => FormatAdded(AddedTime);
+        public string AddedFullText => AddedTime <= DateTime.MinValue.AddDays(1)
+            ? "文件时间未知"
+            : AddedTime.ToString("yyyy-MM-dd HH:mm");
         public string SourceText => IsWorkshop ? "创意工坊" : (IsLocalCopy ? "本地直读" : "手动安装");
         public string SourceGroup => IsWorkshop ? "创意工坊" : "本地 addons";
+
+        /// <summary>列表里显示的短文本：今天 / 昨天 / 3 天前 / 2026-11-20。</summary>
+        private static string FormatAdded(DateTime time)
+        {
+            if (time <= DateTime.MinValue.AddDays(1)) return "—";
+
+            int days = (DateTime.Today - time.Date).Days;
+            if (days <= 0) return "今天 " + time.ToString("HH:mm");
+            if (days == 1) return "昨天";
+            if (days < 7) return days + " 天前";
+            return time.ToString("yyyy-MM-dd");
+        }
 
         public static string FormatSize(long bytes)
         {

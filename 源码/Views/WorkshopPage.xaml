@@ -15,13 +15,27 @@
                 <TextBlock x:Name="TargetText" DockPanel.Dock="Right" FontSize="11"
                            Foreground="{DynamicResource BrushFaint}" VerticalAlignment="Center" Margin="0,0,4,0"/>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="创意工坊" FontWeight="SemiBold" Foreground="{DynamicResource BrushSub}"/>
-                    <TextBlock Text="浏览 · 预览 · 下载到本地" FontSize="11" Margin="8,0,0,0"
-                               Foreground="{DynamicResource BrushFaint}" VerticalAlignment="Center"/>
+                    <TextBlock Text="创意工坊" FontWeight="SemiBold" Foreground="{DynamicResource BrushSub}"
+                               VerticalAlignment="Center" Margin="0,0,14,0"/>
+
+                    <!-- 两块内容共用这一行入口：浏览工坊 / 我的订阅（只读本机清单） -->
+                    <Button x:Name="BtnBrowse" Content="浏览工坊" Click="OnShowBrowse"
+                            Style="{StaticResource AccentButton}" Height="26" MinWidth="0" Padding="12,0"
+                            FontSize="11"/>
+                    <Button x:Name="BtnSubscribed" Content="我的订阅" Click="OnShowSubscribed"
+                            Height="26" MinWidth="0" Padding="12,0" FontSize="11" Margin="6,0,0,0"
+                            ToolTip="读本机 Steam 里的 L4D2 订阅清单，只读、不需要登录"/>
+
+                    <TextBlock x:Name="HeaderHint" Text="搜索 · 预览 · 下载到本地" FontSize="11"
+                               Margin="12,0,0,0" VerticalAlignment="Center"
+                               Foreground="{DynamicResource BrushFaint}"/>
                 </StackPanel>
             </DockPanel>
         </Border>
 
-        <views:WorkshopBrowser x:Name="Browser" Grid.Row="1" Margin="0,8,0,0"/>
+        <Grid Grid.Row="1" Margin="0,8,0,0">
+            <views:WorkshopBrowser x:Name="Browser"/>
+            <views:SubscribedPage x:Name="Subscribed" Visibility="Collapsed"/>
+        </Grid>
     </Grid>
 </UserControl>

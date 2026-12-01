@@ -21,6 +21,9 @@ namespace L4D2ModManager.Views
         private bool _pendingReload;
         private CancellationTokenSource _cts;
 
+        // 本机 Steam 订阅清单里的 ID，只用来给列表打「已订阅」角标（纯本地读文件）
+        private HashSet<string> _localSubIds = new HashSet<string>(StringComparer.Ordinal);
+
         private const int MaxPage = 99;
 
         public event EventHandler Downloaded;
@@ -31,11 +34,20 @@ namespace L4D2ModManager.Views
             StatusText.Text = "点「浏览热门」或输入关键词搜索，才会连接 Steam 社区。";
             DetailTitle.Text = "还没选条目";
             DetailMeta.Text = "开始浏览后，这里显示简介、订阅数和大小。";
+            Loaded += (s, e) => RefreshLocalState();
             Unloaded += (s, e) => { _cts?.Cancel(); DetachDetail(); };
         }
 
         public string AddonsDir { get; set; }
         public string SteamCmdPath { get; set; }
+
+        /// <summary>读本机 Steam 的订阅清单，给列表打「已订阅」角标。纯本地操作，不联网。</summary>
+        private void RefreshLocalState()
+        {
+            _localSubIds = SteamLocal.SubscribedIds();
+            foreach (var item in _items)
+                item.IsSubscribed = _localSubIds.Contains(item.Id);
+        }
 
         private string SortKey()
         {
@@ -60,6 +72,7 @@ namespace L4D2ModManager.Views
             _cts = new CancellationTokenSource();
             EmptyPanel.Visibility = Visibility.Collapsed;
             SetBusy(true, "正在从 Steam 获取创意工坊列表…");
+            RefreshLocalState();
 
             int page = _page;
             string keyword = SearchBox.Text;
@@ -73,6 +86,7 @@ namespace L4D2ModManager.Views
             try
             {
                 var items = await WorkshopService.BrowseAsync(keyword, sort, page, timeout.Token);
+                foreach (var item in items) item.IsSubscribed = _localSubIds.Contains(item.Id);
                 _items = items;
                 ItemList.ItemsSource = _items;
                 if (_page == page) PageBox.Text = page.ToString();
@@ -287,7 +301,8 @@ namespace L4D2ModManager.Views
             DetailImage.Source = LoadBitmap(item.ThumbPath);
             DetailTitle.Text = item.Title;
             DetailMeta.Text = $"{item.SubsText}　·　{item.SizeText}　·　{item.TypeText}　·　ID {item.Id}" +
-                              (string.IsNullOrEmpty(item.FileUrl) ? "　·　需 SteamCMD" : "　·　支持直链");
+                              (string.IsNullOrEmpty(item.FileUrl) ? "　·　需 SteamCMD" : "　·　支持直链") +
+                              (item.IsSubscribed ? "　·　已订阅" : "");
             DetailDesc.Text = string.IsNullOrWhiteSpace(item.DescriptionText)
                 ? "（作者没有填写简介）"
                 : item.DescriptionText;
