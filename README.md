@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="screenshots/icon.png" width="88" alt="L4D2 Mod Manager" />
-
 # L4D2 Mod Manager
 
 《Left 4 Dead 2》的 Windows 模组管理器
@@ -86,15 +84,15 @@
 
 | Mods | 来源 |
 | --- | --- |
-| ![Mods](screenshots/mods.png) | ![来源](screenshots/source.png) |
+| ![Mods](assets/screenshots/mods.png) | ![来源](assets/screenshots/source.png) |
 
 | 创意工坊 | 配置 |
 | --- | --- |
-| ![创意工坊](screenshots/workshop.png) | ![配置](screenshots/cfg.png) |
+| ![创意工坊](assets/screenshots/workshop.png) | ![配置](assets/screenshots/cfg.png) |
 
 **关于页 · 自定义背景**：换成角色皮肤壁纸也照样能读，滑块会同步压暗内容区。
 
-![关于](screenshots/about.png)
+![关于](assets/screenshots/about.png)
 
 ## 下载与运行
 
@@ -133,12 +131,12 @@
 需要 .NET 8 SDK（Windows）：
 
 ```powershell
-cd 源码
+cd src
 dotnet publish -c Release -r win-x64 --self-contained false `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist
 ```
 
-产物在 `源码\dist\L4D2ModManager.exe`。
+产物在 `src\dist\L4D2ModManager.exe`。
 
 ## 目录结构
 
@@ -146,8 +144,11 @@ dotnet publish -c Release -r win-x64 --self-contained false `
 ├─ L4D2 Mod Manager.exe     编译好的单文件程序
 ├─ CHANGELOG.md             版本更新记录（同时内嵌在「关于」页）
 ├─ LICENSE                  MIT
-├─ screenshots\             README 截图
-└─ 源码\
+├─ assets\
+│  ├─ app.ico               程序图标
+│  └─ screenshots\          README 截图
+└─ src\
+   ├─ Assets\               程序界面用的图标资源
    ├─ MainWindow.xaml(.cs)  主窗口：Mods / 配置 / 关于
    ├─ Views\
    │  ├─ SourcePage          来源：外部插件、本地 mod 列表、启动项

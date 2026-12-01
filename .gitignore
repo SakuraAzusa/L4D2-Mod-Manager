@@ -1,7 +1,7 @@
 # 构建产物
-源码/bin/
-源码/obj/
-源码/dist/
+src/bin/
+src/obj/
+src/dist/
 *.user
 *.suo
 .vs/
