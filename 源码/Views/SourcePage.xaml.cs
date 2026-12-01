@@ -9,6 +9,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using L4D2ModManager.Core;
 using Microsoft.Win32;
@@ -47,6 +48,7 @@ namespace L4D2ModManager.Views
             _nav.Add(new SourceNav { Key = "workshop", Title = "本地工坊" });
 
             NavList.SelectedIndex = 0;
+            ModList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnModListScroll));
             UpdateSortMarks();
             Loaded += (s, e) => RefreshLaunchState();
 
@@ -112,6 +114,26 @@ namespace L4D2ModManager.Views
             return _navKey == "workshop" ? Path.Combine(addons, "workshop") : addons;
         }
 
+        // ================= 列宽（与 Mods 页共用同一份设置） =================
+
+        private void OnColumnSplitter(object sender, DragDeltaEventArgs e)
+        {
+            if (sender is not Thumb t) return;
+            ModColumns.Current.Resize(t.Tag?.ToString(), e.HorizontalChange, 0);
+        }
+
+
+        private void OnModListScroll(object sender, ScrollChangedEventArgs e)
+        {
+            if (HeaderShift == null) return;
+            double x = -e.HorizontalOffset;
+            if (Math.Abs(HeaderShift.X - x) < 0.5) return;
+            HeaderShift.X = x;
+        }
+
+        private void OnColumnSplitterDone(object sender, DragCompletedEventArgs e)
+            => ModColumns.Current.RaiseChanged();
+
         private void OnOpenModDir(object sender, RoutedEventArgs e)
         {
             string dir = ModDir();
@@ -164,6 +186,7 @@ namespace L4D2ModManager.Views
         {
             string Arrow(ListSortDirection d) => d == ListSortDirection.Ascending ? " ▲" : " ▼";
             BtnSrcSortName.Content = _sortMode == "名称" ? "名称" + Arrow(_sortDir) : "名称";
+            BtnSrcSortId.Content = _sortMode == "工坊 ID" ? "工坊 ID" + Arrow(_sortDir) : "工坊 ID";
             BtnSrcSortCategory.Content = _sortMode == "分类" ? "分类" + Arrow(_sortDir) : "分类";
             BtnSrcSortSize.Content = _sortMode == "大小" ? "大小" + Arrow(_sortDir) : "大小";
         }
@@ -574,6 +597,9 @@ namespace L4D2ModManager.Views
             {
                 case "大小":
                     r = a.SizeBytes.CompareTo(b.SizeBytes);
+                    break;
+                case "工坊 ID":
+                    r = string.CompareOrdinal(a.IsWorkshop ? a.Id : "", b.IsWorkshop ? b.Id : "");
                     break;
                 case "分类":
                     int ca = a.Categories.Count > 0 ? Array.IndexOf(Order, a.Categories[0]) : 99;

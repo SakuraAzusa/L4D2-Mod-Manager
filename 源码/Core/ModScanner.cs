@@ -125,6 +125,9 @@ namespace L4D2ModManager.Core
                     foreach (var e in vpk.Entries) paths.Add(e.Path);
 
                     addonInfo = vpk.ReadTextFile("addoninfo.txt");
+                    var resolved = ResolveTitle(vpk, addonInfo);
+                    title = resolved.title;
+                    author = resolved.author;
                     imageBytes = TryReadImage(vpk);
                 }
             }
@@ -142,11 +145,6 @@ namespace L4D2ModManager.Core
             if (imageBytes != null)
                 item.ImagePath = SaveCacheImage(item.Id, imageBytes, cacheDir);
 
-            if (!string.IsNullOrEmpty(addonInfo))
-            {
-                title = MatchValue(addonInfo, "addontitle");
-                author = MatchValue(addonInfo, "addonauthor");
-            }
             item.Title = title;
             item.Author = author;
 
@@ -292,6 +290,82 @@ namespace L4D2ModManager.Core
             if (bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46) return ".gif";
             if (bytes[0] == 0x42 && bytes[1] == 0x4D) return ".bmp";
             return ".jpg";
+        }
+
+        private static readonly string[] LangPreference = { "schinese", "tchinese", "english" };
+
+        /// <summary>
+        /// 标题解析：先看 addoninfo 的 addontitle（写了多条时优先带中文的那条）；
+        /// 值是 #Token 时到 VPK 内的 resource/addon_&lt;语言&gt;.txt 里查，语言按简中→繁中→英文。
+        /// </summary>
+        private static (string title, string author) ResolveTitle(VpkReader vpk, string addonInfo)
+        {
+            string title = null, author = null;
+
+            if (!string.IsNullOrEmpty(addonInfo))
+            {
+                var titles = Regex.Matches(addonInfo, "addontitle\\s+\"([^\"]*)\"", RegexOptions.IgnoreCase)
+                                  .Select(m => m.Groups[1].Value.Trim())
+                                  .Where(v => v.Length > 0)
+                                  .ToList();
+
+                title = PreferChinese(titles);
+                author = MatchValue(addonInfo, "addonauthor");
+            }
+
+            if (!string.IsNullOrEmpty(title) && title.StartsWith("#", StringComparison.Ordinal))
+                title = LookupToken(vpk, title.Substring(1));
+
+            // 有些作者只把标题写在本地化文件里，addoninfo 里干脆没有
+            if (string.IsNullOrWhiteSpace(title))
+                title = LookupToken(vpk, "AddonTitle");
+
+            if (string.IsNullOrWhiteSpace(author))
+                author = LookupToken(vpk, "AddonAuthor");
+
+            return (title, author);
+        }
+
+        private static string PreferChinese(List<string> values)
+        {
+            foreach (var v in values)
+                if (ModItem.HasChinese(v)) return v;
+
+            return values.Count > 0 ? values[0] : null;
+        }
+
+        /// <summary>在 VPK 里的 resource/addon_&lt;语言&gt;.txt 中找 token，语言按简中→繁中→英文排序。</summary>
+        private static string LookupToken(VpkReader vpk, string token)
+        {
+            if (string.IsNullOrWhiteSpace(token)) return null;
+
+            var files = new List<(int rank, string path)>();
+            foreach (var e in vpk.Entries)
+            {
+                string name = Path.GetFileName(e.Path).ToLowerInvariant();
+                if (!name.StartsWith("addon_", StringComparison.Ordinal) ||
+                    !name.EndsWith(".txt", StringComparison.Ordinal)) continue;
+
+                string lang = name.Substring("addon_".Length, name.Length - "addon_".Length - 4);
+                int rank = Array.IndexOf(LangPreference, lang);
+                files.Add((rank < 0 ? 99 : rank, e.Path));
+            }
+
+            foreach (var item in files.OrderBy(x => x.rank))
+            {
+                string text;
+                try { text = vpk.ReadTextFile(item.path); }
+                catch { continue; }
+                if (string.IsNullOrEmpty(text)) continue;
+
+                var m = Regex.Match(text, "\"" + Regex.Escape(token) + "\"\\s+\"([^\"]*)\"", RegexOptions.IgnoreCase);
+                if (!m.Success) continue;
+
+                string v = m.Groups[1].Value.Trim();
+                if (v.Length > 0 && !v.StartsWith("#", StringComparison.Ordinal)) return v;
+            }
+
+            return null;
         }
 
         private static string MatchValue(string text, string key)

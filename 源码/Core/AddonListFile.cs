@@ -215,5 +215,21 @@ namespace L4D2ModManager.Core
                 (e.IsWorkshop == mod.IsWorkshop &&
                  string.Equals(e.FileName, mod.FileName, StringComparison.OrdinalIgnoreCase)));
         }
+
+        /// <summary>本地 vpk 改名后，把 addonlist.txt 里的键值一起换掉。返回是否找到了记录。</summary>
+        public bool RenameEntry(string oldFileName, string newFileName)
+        {
+            if (string.IsNullOrWhiteSpace(oldFileName) || string.IsNullOrWhiteSpace(newFileName)) return false;
+
+            var e = Entries.FirstOrDefault(x => !x.IsWorkshop &&
+                                                string.Equals(x.FileName, oldFileName, StringComparison.OrdinalIgnoreCase));
+            if (e == null) return false;
+
+            e.FileName = newFileName;
+            e.Key = newFileName;
+            e.FullPath = Path.Combine(AddonsDir, newFileName);
+            e.Exists = File.Exists(e.FullPath);
+            return true;
+        }
     }
 }

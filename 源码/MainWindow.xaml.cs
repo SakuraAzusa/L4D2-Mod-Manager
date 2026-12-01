@@ -10,7 +10,9 @@ using System.Reflection;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using L4D2ModManager.Core;
@@ -57,6 +59,21 @@ namespace L4D2ModManager
             SourcePage.RescanRequested += async () => await ReloadAsync();
             WorkshopPage.Downloaded += async (s, e) => await ReloadAsync();
             WorkshopPage.AddonsOnlyRequested += OnWorkshopAddonsOnlyRequested;
+
+            // 两页共用的列宽：拖完落盘；窗口变窄时按比例收一下，别把右侧列裁掉
+            ModColumns.Current.Changed += (s, e) =>
+            {
+                if (_settings == null) return;
+                _settings.ColumnWidths = ModColumns.Current.ToMap();
+                _settings.ColumnNameAutoFill = ModColumns.Current.NameAutoFill;
+                _settings.Save();
+            };
+            SizeChanged += (s, e) => _ = Dispatcher.InvokeAsync(
+                () => ModColumns.Current.Fit(ColumnAreaWidth),
+                System.Windows.Threading.DispatcherPriority.Loaded);
+
+            // 表头跟着列表横向滚动，像 Excel 一样
+            ModList.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(OnModListScroll));
         }
 
         private void ShowVersion()
@@ -235,6 +252,12 @@ namespace L4D2ModManager
             LoadCfgList();
             await ReloadAsync();
             ShowFirstRunNotice();
+
+            // 布局完成后再按实际宽度铺一次（名称列默认占满剩余空间）
+            _ = Dispatcher.InvokeAsync(() => ModColumns.Current.Fit(ColumnAreaWidth),
+                System.Windows.Threading.DispatcherPriority.Loaded);
+            _ = Dispatcher.InvokeAsync(() => ModColumns.Current.Fit(ColumnAreaWidth),
+                System.Windows.Threading.DispatcherPriority.ContextIdle);
         }
 
         /// <summary>窗口尺寸与外观（主题、背景、透明度）在设置就绪后统一应用一次。</summary>
@@ -250,6 +273,8 @@ namespace L4D2ModManager
             SliderBlur.Value = _settings.BackgroundBlur;
             SliderOpacity.Value = _settings.BackgroundOpacity;
             _loadingUi = false;
+            ModColumns.Current.Apply(_settings.ColumnWidths);
+            ModColumns.Current.NameAutoFill = _settings.ColumnNameAutoFill;
             ApplyBackgroundSettings();
         }
 
@@ -299,6 +324,9 @@ namespace L4D2ModManager
             _backupDone = false;
 
             foreach (var m in _mods) m.PropertyChanged += OnModPropertyChanged;
+
+            ApplyRenamedFlags();
+            ApplyWorkshopTitles();
 
             _view = new ListCollectionView(_mods);
             _view.Filter = FilterMod;
@@ -531,6 +559,7 @@ namespace L4D2ModManager
         {
             string Arrow(ListSortDirection d) => d == System.ComponentModel.ListSortDirection.Ascending ? " ▲" : " ▼";
             BtnSortName.Content = _sortMode == "名称" ? "名称" + Arrow(_sortDir) : "名称";
+            BtnSortId.Content = _sortMode == "工坊 ID" ? "工坊 ID" + Arrow(_sortDir) : "工坊 ID";
             BtnSortCategory.Content = _sortMode == "分类" ? "分类" + Arrow(_sortDir) : "分类";
             BtnSortSize.Content = _sortMode == "大小" ? "大小" + Arrow(_sortDir) : "大小";
             BtnSortAdded.Content = _sortMode == "加入时间" ? "加入" + Arrow(_sortDir) : "加入";
@@ -631,6 +660,9 @@ namespace L4D2ModManager
                     case "大小":
                         r = a.SizeBytes.CompareTo(b.SizeBytes);
                         break;
+                    case "工坊 ID":
+                        r = string.CompareOrdinal(a.IsWorkshop ? a.Id : "", b.IsWorkshop ? b.Id : "");
+                        break;
                     case "加入时间":
                         r = a.AddedTime.CompareTo(b.AddedTime);
                         break;
@@ -717,14 +749,22 @@ namespace L4D2ModManager
                 DetailMeta.Text = "";
                 DetailChars.Text = "";
                 DetailContent.Text = "";
+                BtnRenameMod.IsEnabled = false;
                 return;
             }
 
+            string idLine = m.IsWorkshop ? $"工坊 ID: {m.Id}" : $"文件名: {m.FileName}";
             DetailTitle.Text = m.DisplayName;
-            DetailMeta.Text = $"ID: {m.Id}　　大小: {m.SizeText}　　文件: {m.FileCount} 个\n" +
+            DetailMeta.Text = $"{idLine}　　大小: {m.SizeText}　　文件: {m.FileCount} 个\n" +
                               $"来源: {m.SourceText}　　状态: {m.StateText}" +
                               (m.InAddonList ? "" : "（未登记，改动任意开关后写入 addonlist）") +
-                              (string.IsNullOrEmpty(m.Author) ? "" : $"\n作者: {m.Author}");
+                              (string.IsNullOrEmpty(m.Author) ? "" : $"\n作者: {m.Author}") +
+                              $"\n标题来源: {m.NameSourceText}";
+
+            BtnRenameMod.IsEnabled = m.CanRename;
+            BtnRenameMod.ToolTip = m.CanRename
+                ? "重命名 addons 里的真实文件（同步 addonlist）"
+                : "工坊目录的文件由 Steam 管理，不能改名";
             DetailChars.Text = "角色: " + (m.Characters.Count > 0 ? string.Join("、", m.Characters) : "—") +
                                "\n分类: " + m.CategoryText +
                                "\n入口: " + (m.HasScriptEntry ? "含 director_base_addon.nut" : (m.HasScript ? "含 vscript（无入口）" : "无脚本"));
@@ -836,6 +876,311 @@ namespace L4D2ModManager
             _view.Refresh();
             UpdateStatus();
             UpdateWarnings();
+        }
+
+        // ================= 列宽 =================
+
+        private void OnColumnSplitter(object sender, DragDeltaEventArgs e)
+        {
+            if (sender is not Thumb t) return;
+            ModColumns.Current.Resize(t.Tag?.ToString(), e.HorizontalChange, ColumnAreaWidth);
+        }
+
+        /// <summary>表头可用的像素宽度（列表视口减去行内边距）。</summary>
+        private double ColumnAreaWidth
+        {
+            get
+            {
+                var sv = FindScrollViewer(ModList);
+                double viewport = sv?.ViewportWidth ?? 0;
+                if (viewport <= 0) viewport = (ModList?.ActualWidth ?? 0) - 17;
+                return Math.Max(0, viewport - 58);   // 勾选列 42 + 两侧内边距 16
+            }
+        }
+
+        private static ScrollViewer FindScrollViewer(DependencyObject root)
+        {
+            if (root == null) return null;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                if (child is ScrollViewer sv) return sv;
+                var nested = FindScrollViewer(child);
+                if (nested != null) return nested;
+            }
+            return null;
+        }
+
+        private void OnModListScroll(object sender, ScrollChangedEventArgs e)
+        {
+            if (HeaderShift == null) return;
+            double x = -e.HorizontalOffset;
+            if (Math.Abs(HeaderShift.X - x) < 0.5) return;
+            HeaderShift.X = x;
+        }
+
+        private void OnColumnSplitterDone(object sender, DragCompletedEventArgs e)
+            => ModColumns.Current.RaiseChanged();
+
+        // ================= 改名 =================
+
+        private void OnRenameMod(object sender, RoutedEventArgs e)
+        {
+            if (ModList.SelectedItem is not ModItem m)
+            {
+                MessageBox.Show(this, "先在列表里选中一个 mod。", "重命名 mod");
+                return;
+            }
+
+            if (m.IsWorkshop)
+            {
+                MessageBox.Show(this,
+                    "工坊目录里的文件不能改名。\n\n那是 Steam 管的，改名后下次启动校验会还原，" +
+                    "而且订阅关系会对不上。要整理名字，可以先把条目「复制到 addons」再改。",
+                    "重命名 mod", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            string name = RenameDialog.Prompt(this, m);
+            if (string.IsNullOrEmpty(name)) return;
+
+            m.RenameText = name;
+            CommitRename(m);
+        }
+
+        // ================= 双击名字内联改名 =================
+
+        private void OnNameDoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            if (e.ClickCount != 2) return;
+            if (sender is not FrameworkElement fe || fe.DataContext is not ModItem m) return;
+
+            if (m.IsWorkshop)
+            {
+                StatusText.Text = "工坊目录里的文件不能改名；想整理名字，先「复制到 addons」再改。";
+                e.Handled = true;
+                return;
+            }
+
+            m.RenameText = m.FileBaseName;
+            m.IsRenaming = true;
+            StatusText.Text = "输入新名字，回车确认，Esc 取消（点别处也会取消）。";
+            e.Handled = true;
+        }
+
+        private void OnRenameBoxShown(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (sender is TextBox box && box.IsVisible)
+                box.Dispatcher.InvokeAsync(() =>
+                {
+                    box.Focus();
+                    box.SelectAll();
+                }, System.Windows.Threading.DispatcherPriority.Input);
+        }
+
+        private void OnRenameKeyDown(object sender, KeyEventArgs e)
+        {
+            if (sender is not TextBox box || box.DataContext is not ModItem m) return;
+
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                CommitRename(m);
+            }
+            else if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                m.IsRenaming = false;
+                StatusText.Text = "已取消改名。";
+            }
+        }
+
+        private void OnRenameLostFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            if (sender is not TextBox box || box.DataContext is not ModItem m) return;
+            if (!m.IsRenaming) return;
+
+            // 点到别处算放弃，避免手滑就把文件改了
+            m.IsRenaming = false;
+        }
+
+        /// <summary>内联输入框与「重命名」按钮共用：校验、改真实文件、同步模型。</summary>
+        private void CommitRename(ModItem m)
+        {
+            m.IsRenaming = false;
+            if (m == null) return;
+
+            string typed = m.RenameText;
+
+            string error = ModRenameService.Validate(typed);
+            if (error != null)
+            {
+                StatusText.Text = "重命名失败：" + error;
+                return;
+            }
+
+            if (string.Equals(ModRenameService.NormalizeBase(typed), m.FileBaseName, StringComparison.Ordinal))
+            {
+                StatusText.Text = "名字没变，什么都没做。";
+                return;
+            }
+
+            try
+            {
+                var result = ModRenameService.Rename(_addonList, m, typed);
+                if (result == null)
+                {
+                    StatusText.Text = "名字没变，什么都没做。";
+                    return;
+                }
+
+                RememberRenamed(m.FileName, result.NewFileName);
+                m.ApplyRename(result.NewFileName, result.NewFullPath);
+
+                _view?.Refresh();
+                ModList.SelectedItem = m;
+                ModList.ScrollIntoView(m);
+                OnModSelected(null, null);
+
+                StatusText.Text = $"已重命名为 {result.NewFileName}" +
+                                  (result.AddonListUpdated ? "（addonlist 已同步）" : "");
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = "重命名失败：" + ex.Message;
+                MessageBox.Show(this, "重命名失败：\n" + ex.Message, "重命名",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        /// <summary>记住哪些文件是改过名的：列表按文件名显示，并顺手清掉已经不在的记录。</summary>
+        private void ApplyRenamedFlags()
+        {
+            var renamed = _settings?.RenamedFiles;
+            if (renamed == null) return;
+
+            var existing = new HashSet<string>(
+                _mods.Where(x => !x.IsWorkshop).Select(x => x.FileName), StringComparer.OrdinalIgnoreCase);
+
+            int before = renamed.Count;
+            renamed.RemoveAll(f => !existing.Contains(f));
+
+            foreach (var mod in _mods)
+            {
+                if (mod.IsWorkshop) continue;
+                if (renamed.Any(f => string.Equals(f, mod.FileName, StringComparison.OrdinalIgnoreCase)))
+                    mod.UseFileNameAsName = true;
+            }
+
+            if (renamed.Count != before) _settings.Save();
+        }
+
+        private void RememberRenamed(string oldName, string newName)
+        {
+            if (_settings == null) return;
+            if (_settings.RenamedFiles == null) _settings.RenamedFiles = new List<string>();
+
+            _settings.RenamedFiles.RemoveAll(f => string.Equals(f, oldName, StringComparison.OrdinalIgnoreCase));
+            if (!_settings.RenamedFiles.Any(f => string.Equals(f, newName, StringComparison.OrdinalIgnoreCase)))
+                _settings.RenamedFiles.Add(newName);
+
+            _settings.Save();
+        }
+
+        // ================= 工坊标题 =================
+
+        /// <summary>只读本地缓存，不联网。</summary>
+        private void ApplyWorkshopTitles()
+        {
+            foreach (var m in _mods)
+            {
+                if (!m.IsWorkshop) continue;
+                string cached = WorkshopTitleCache.TryGet(m.Id);
+                if (!string.IsNullOrWhiteSpace(cached)) m.WorkshopTitle = cached;
+            }
+        }
+
+        /// <summary>唯一会联网的地方：用户点「工坊标题」才去读，读完落盘。</summary>
+        private async void OnFetchWorkshopTitles(object sender, RoutedEventArgs e)
+        {
+            if (_mods.Count == 0)
+            {
+                MessageBox.Show(this, "先刷新列表，拿到工坊 mod 再说。", "工坊标题");
+                return;
+            }
+
+            // 只补「mod 自己没说名字」或「mod 内标题没有中文」的条目：
+            // 已经有中文名的没必要再去工坊查一遍
+            var targets = _mods.Where(m => m.IsWorkshop
+                                           && (string.IsNullOrWhiteSpace(m.Title) || !ModItem.HasChinese(m.Title))
+                                           && string.IsNullOrWhiteSpace(WorkshopTitleCache.TryGet(m.Id)))
+                               .Select(m => m.Id)
+                               .Distinct()
+                               .ToList();
+
+            if (targets.Count == 0)
+            {
+                MessageBox.Show(this,
+                    "工坊 mod 的标题都已经读过了。\n\n标题缓存在本地（workshop-titles.json），下次启动直接显示，不用重复联网。",
+                    "工坊标题");
+                return;
+            }
+
+            if (MessageBox.Show(this,
+                    $"要联网读取 {targets.Count} 个工坊条目的标题。\n\n" +
+                    "只查公开信息，不登录、不改订阅；读完缓存到本地，之后不再请求。\n\n继续吗？",
+                    "读取工坊标题", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                return;
+
+            BtnWorkshopTitles.IsEnabled = false;
+            StatusText.Text = $"正在读取 {targets.Count} 个工坊条目的标题…";
+
+            try
+            {
+                var details = await WorkshopService.GetDetailsAsync(targets);
+                int ok = 0;
+                foreach (var d in details)
+                {
+                    if (string.IsNullOrWhiteSpace(d.Title)) continue;
+                    WorkshopTitleCache.Put(d.Id, d.Title);
+                    ok++;
+                }
+                WorkshopTitleCache.Save();
+
+                foreach (var m in _mods)
+                {
+                    if (!m.IsWorkshop) continue;
+                    string t = WorkshopTitleCache.TryGet(m.Id);
+                    if (!string.IsNullOrWhiteSpace(t)) m.WorkshopTitle = t;
+                }
+
+                _view?.Refresh();
+                if (ModList.SelectedItem is ModItem) OnModSelected(null, null);
+
+                StatusText.Text = $"工坊标题已更新 {ok} 条" +
+                                  (ok < targets.Count ? $"（{targets.Count - ok} 条没查到，可能已下架）" : "");
+            }
+            catch (Exception ex)
+            {
+                StatusText.Text = "读取工坊标题失败：" + DescribeNetError(ex);
+            }
+            finally
+            {
+                BtnWorkshopTitles.IsEnabled = true;
+            }
+        }
+
+        private static string DescribeNetError(Exception ex)
+        {
+            for (var e = ex; e != null; e = e.InnerException)
+            {
+                if (e is System.Net.Sockets.SocketException || e is System.Net.Http.HttpRequestException
+                    || e is System.Net.WebException)
+                    return "连不上 Steam 接口（api.steampowered.com），检查网络或加速器。";
+                if (e is System.Threading.Tasks.TaskCanceledException || e is TimeoutException)
+                    return "请求超时，网络太慢了。";
+            }
+            return ex.Message;
         }
 
         private void OnOpenModFolder(object sender, RoutedEventArgs e)

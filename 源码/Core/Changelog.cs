@@ -88,8 +88,15 @@ namespace L4D2ModManager.Core
                     group = new ChangelogGroup { Name = line.Substring(4).Trim() };
                     current.Groups.Add(group);
                 }
-                else if (group != null && line.StartsWith("- ", StringComparison.Ordinal))
+                else if (current != null && line.StartsWith("- ", StringComparison.Ordinal))
                 {
+                    // 段落里没写 ### 分组也照样显示，归到「改动」里，免得整段被吞掉
+                    if (group == null)
+                    {
+                        group = new ChangelogGroup { Name = "改动" };
+                        current.Groups.Add(group);
+                    }
+
                     string item = line.Substring(2).Trim();
                     if (item.Length > 0) group.Items.Add(item);
                 }
