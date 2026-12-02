@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:L4D2ModManager.Views"
         xmlns:core="clr-namespace:L4D2ModManager.Core"
-        Title="L4D2 Mod Manager v1.2.0" Height="860" Width="1360" MinHeight="640" MinWidth="1120"
+        Title="L4D2 Mod Manager v1.2.3" Height="860" Width="1360" MinHeight="640" MinWidth="1120"
         AllowDrop="True" DragOver="OnWindowDragOver" DragLeave="OnWindowDragLeave" Drop="OnWindowDrop"
         Icon="Assets/app.ico"
         Background="{DynamicResource BrushBg}" Foreground="{DynamicResource BrushText}"
@@ -35,7 +35,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="300"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
@@ -50,12 +50,10 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="18,0,0,0">
-                    <Button x:Name="BtnPickGame" Content="目录…" ToolTip="选择游戏目录" Click="OnPickGame"/>
+                    <Button x:Name="BtnPickGame" Content="目录" ToolTip="选择游戏目录" Click="OnPickGame"/>
                     <Button x:Name="BtnRefresh" Content="刷新" Click="OnRefresh" Margin="8,0,0,0"/>
-                    <Button x:Name="BtnWorkshopTitles" Content="工坊标题" Click="OnFetchWorkshopTitles" Margin="8,0,0,0"
-                            ToolTip="联网读取工坊条目的真实标题，读完缓存在本地，平时不联网"/>
-                    <Button x:Name="BtnBackup" Content="备份" ToolTip="备份 addonlist" Click="OnBackupAddonList" Margin="8,0,0,0"/>
-                    <Button x:Name="BtnAppearance" Content="外观…" ToolTip="主题 / 背景设置" Click="OnAppearance" Margin="8,0,0,0"/>
+                    <Button x:Name="BtnWorkshopTitlesTop" Content="工坊标题" Click="OnFetchWorkshopTitles" Margin="8,0,0,0"
+                            ToolTip="联网补齐缺失的工坊标题并缓存，读完不再请求"/>
                     <ToggleButton x:Name="BtnAddonsOnly" Content="仅本地读取" Style="{StaticResource SwitchToggle}"
                                   ToolTip="开启后禁用 addons/workshop 里的全部 VPK，游戏只挂载 addons 根目录。不改文件，也不需要退订"
                                   Checked="OnAddonsOnlyToggle" Unchecked="OnAddonsOnlyToggle" Margin="14,0,0,0"/>
@@ -73,9 +71,9 @@
                     </ComboBox>
                 </StackPanel>
 
-                <Grid Grid.Column="3" Width="180" HorizontalAlignment="Right">
-                    <TextBox x:Name="SearchBox" ToolTip="搜索名称 / ID / 分类 / 角色" TextChanged="OnSearchChanged"/>
-                    <TextBlock x:Name="SearchHint" Text="搜索名称 / ID / 角色…" Foreground="{DynamicResource BrushFaint}"
+                <Grid Grid.Column="3" Width="240" HorizontalAlignment="Right" Margin="12,0,0,0">
+                    <TextBox x:Name="SearchBox" ToolTip="名称、ID、作者、分类、角色都能搜" TextChanged="OnSearchChanged"/>
+                    <TextBlock x:Name="SearchHint" Text="搜索名称 / ID / 分类…" Foreground="{DynamicResource BrushFaint}"
                                Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
@@ -92,43 +90,10 @@
             </Grid>
         </Border>
 
-        <!-- 外观弹窗 -->
-        <Popup x:Name="AppearancePopup" PlacementTarget="{Binding ElementName=BtnAppearance}" Placement="Bottom"
-               StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
-            <Border Background="{DynamicResource BrushPanel}" BorderBrush="{DynamicResource BrushBorder}"
-                    BorderThickness="1" CornerRadius="8" Padding="16" Width="330" Margin="0,6,8,0">
-                <Border.Effect>
-                    <DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.45"/>
-                </Border.Effect>
-                <StackPanel>
-                    <CheckBox x:Name="ChkDark" Content="夜间模式" Checked="OnThemeChanged" Unchecked="OnThemeChanged"/>
-                    <Separator Margin="0,10" Background="{DynamicResource BrushBorder}"/>
-
-                    <CheckBox x:Name="ChkBgEnable" Content="启用自定义背景" Checked="OnBgEnableChanged" Unchecked="OnBgEnableChanged"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                        <Button Content="选择背景…" Click="OnPickBackground"/>
-                        <Button Content="清除背景" Click="OnClearBackground" Margin="8,0,0,0"/>
-                    </StackPanel>
-                    <TextBlock x:Name="BgPathText" FontSize="11" Foreground="{DynamicResource BrushFaint}"
-                               TextTrimming="CharacterEllipsis" Margin="0,6,0,0"/>
-
-                    <TextBlock Text="模糊度" Foreground="{DynamicResource BrushSub}" FontSize="11" Margin="0,12,0,2"/>
-                    <Slider x:Name="SliderBlur" Minimum="0" Maximum="60" ValueChanged="OnBgSlider"
-                            TickFrequency="5" IsSnapToTickEnabled="False"/>
-                    <TextBlock Text="背景透明度（越高背景越清晰）" Foreground="{DynamicResource BrushSub}" FontSize="11" Margin="0,8,0,2"/>
-                    <Slider x:Name="SliderOpacity" Minimum="0" Maximum="100" ValueChanged="OnBgSlider"
-                            TickFrequency="5" IsSnapToTickEnabled="False"/>
-
-                    <TextBlock Text="关键面板保持高遮罩，保证文字可读。"
-                               FontSize="11" Foreground="{DynamicResource BrushFaint}" Margin="0,10,0,0" TextWrapping="Wrap"/>
-                </StackPanel>
-            </Border>
-        </Popup>
-
         <!-- 主体 -->
         <Border Grid.Row="1" x:Name="ContentHost" Background="{DynamicResource BrushContentBg}" CornerRadius="8"
                 BorderBrush="{DynamicResource BrushBorder}" BorderThickness="1" Margin="8,4,8,4">
-            <TabControl x:Name="MainTabs">
+            <TabControl x:Name="MainTabs" SelectionChanged="OnTabChanged">
 
                 <!-- Mods -->
                 <TabItem Header="Mods">
@@ -171,6 +136,7 @@
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="*"/>
                             </Grid.RowDefinitions>
 
@@ -196,7 +162,20 @@
                                 </DockPanel>
                             </Border>
 
-                            <Border Grid.Row="2" Padding="8,0,8,6" BorderBrush="{DynamicResource BrushBorder}"
+                            <Border x:Name="PendingBar" Grid.Row="2" Background="{DynamicResource BrushAccentSoft}"
+                                    BorderBrush="{DynamicResource BrushAccent}" BorderThickness="1"
+                                    CornerRadius="8" Padding="10,6" Margin="0,0,0,8" Visibility="Collapsed">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="撤销" Click="OnDiscardPending" Height="26" MinWidth="0" Padding="10,0" FontSize="11"/>
+                                        <Button Content="保存修改" Click="OnSavePending" Style="{StaticResource AccentButton}"
+                                                Height="26" MinWidth="0" Padding="12,0" FontSize="11" Margin="8,0,0,0"/>
+                                    </StackPanel>
+                                    <TextBlock x:Name="PendingText" VerticalAlignment="Center" Foreground="{DynamicResource BrushText}"/>
+                                </DockPanel>
+                            </Border>
+
+                            <Border Grid.Row="3" Padding="8,0,8,6" BorderBrush="{DynamicResource BrushBorder}"
                                     BorderThickness="0,0,0,1" Margin="0,0,0,4" ClipToBounds="True">
                                 <Grid x:Name="ModHeader">
                                     <Grid.RenderTransform>
@@ -212,7 +191,7 @@
                                         <ColumnDefinition Width="{Binding Source={x:Static core:ModColumns.Current}, Path=AddedWidth, Converter={StaticResource PxWidth}}"/>
                                         <ColumnDefinition Width="{Binding Source={x:Static core:ModColumns.Current}, Path=NoteWidth, Converter={StaticResource PxWidth}}"/>
                                     </Grid.ColumnDefinitions>
-                                    <CheckBox Grid.Column="0" x:Name="ChkAll" IsThreeState="True" ToolTip="一键启用/禁用当前筛选的全部 mod"
+                                    <CheckBox Grid.Column="0" x:Name="ChkAll" IsThreeState="False" ToolTip="勾上 = 当前筛选的 mod 全部启用，取消 = 全部禁用；只标记，点「保存修改」后才写入 addonlist"
                                               Checked="OnToggleAll" Unchecked="OnToggleAll"
                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     <Button Grid.Column="1" x:Name="BtnSortName" Style="{StaticResource SortHeaderBtn}"
@@ -250,11 +229,36 @@
                                 </Grid>
                             </Border>
 
-                            <ListBox x:Name="ModList" Grid.Row="3" SelectionChanged="OnModSelected"
+                            <ListBox x:Name="ModList" Grid.Row="4" SelectionChanged="OnModSelected"
+                                     PreviewMouseRightButtonDown="OnModListRightClick"
+                                     ContextMenuOpening="OnModMenuOpening"
                                      ScrollViewer.HorizontalScrollBarVisibility="Auto"
                                      VirtualizingPanel.IsVirtualizing="True"
                                      VirtualizingPanel.IsVirtualizingWhenGrouping="True"
                                      VirtualizingPanel.VirtualizationMode="Recycling">
+                                <ListBox.ContextMenu>
+                                    <ContextMenu x:Name="ModMenu" Style="{StaticResource AppContextMenu}">
+                                        <MenuItem x:Name="MenuToggleState" Style="{StaticResource CtxMenuItem}"
+                                                  Click="OnToggleModState"/>
+                                        <MenuItem x:Name="MenuMode" Style="{StaticResource CtxMenuItem}"
+                                                  Click="OnToggleModMode"/>
+                                        <Separator Style="{StaticResource CtxSeparator}"/>
+                                        <MenuItem x:Name="MenuWorkshopPage" Header="在创意工坊打开"
+                                                  Style="{StaticResource CtxMenuItem}" Click="OnOpenWorkshopPage"/>
+                                        <MenuItem Header="打开所在文件夹" Style="{StaticResource CtxMenuItem}"
+                                                  Click="OnOpenModFolder"/>
+                                        <MenuItem x:Name="MenuCopyId" Style="{StaticResource CtxMenuItem}"
+                                                  Click="OnCopyId"/>
+                                        <MenuItem x:Name="MenuRename" Header="重命名"
+                                                  Style="{StaticResource CtxMenuItem}" Click="OnRenameMod"
+                                                  ToolTip="也可以直接双击列表里的名字改"
+                                                  ToolTipService.ShowOnDisabled="True"/>
+                                        <Separator Style="{StaticResource CtxSeparator}"/>
+                                        <MenuItem x:Name="MenuDelete" Header="删除这个 mod"
+                                                  Style="{StaticResource CtxMenuItem}" Click="OnDeleteMod"
+                                                  Foreground="{DynamicResource BrushAccent}"/>
+                                    </ContextMenu>
+                                </ListBox.ContextMenu>
                                 <ListBox.GroupStyle>
                                     <GroupStyle>
                                         <GroupStyle.HeaderTemplate>
@@ -281,8 +285,9 @@
                                             <ColumnDefinition Width="{Binding Source={x:Static core:ModColumns.Current}, Path=AddedWidth, Converter={StaticResource PxWidth}}"/>
                                             <ColumnDefinition Width="{Binding Source={x:Static core:ModColumns.Current}, Path=NoteWidth, Converter={StaticResource PxWidth}}"/>
                                         </Grid.ColumnDefinitions>
-                                            <CheckBox Grid.Column="0" IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                      HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            <CheckBox Grid.Column="0" IsChecked="{Binding EffectiveEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                      ToolTip="单独勾选会立即写入 addonlist"/>
                                             <Grid Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
                                                 <TextBlock x:Name="NameText" Text="{Binding DisplayName}"
                                                            TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplayName}"
@@ -352,32 +357,33 @@
                                     <TextBlock x:Name="DetailChars" Foreground="{DynamicResource BrushSub}" TextWrapping="Wrap" FontSize="11" Margin="0,8,0,0"/>
                                     <TextBlock x:Name="DetailContent" Foreground="{DynamicResource BrushSub}" TextWrapping="Wrap" FontSize="11" Margin="0,6,0,0"/>
 
-                                    <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-                                        <Button Content="打开文件夹" Click="OnOpenModFolder" MinWidth="0"/>
-                                        <Button Content="复制 ID" Click="OnCopyId" Margin="8,0,0,0" MinWidth="0"/>
-                                        <Button x:Name="BtnRenameMod" Content="重命名" Click="OnRenameMod" Margin="8,0,0,0" MinWidth="0"
-                                                Padding="12,0" IsEnabled="False"
+                                    <!-- 启用状态与读取方式各用一个按钮表示，点击切换 -->
+                                    <Grid Margin="0,16,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <ToggleButton x:Name="BtnModState" Style="{StaticResource StateToggle}"
+                                                      Click="OnToggleModState" HorizontalAlignment="Left" IsEnabled="False"/>
+                                        <Button x:Name="BtnModMode" Grid.Column="1" HorizontalAlignment="Right"
+                                                Click="OnToggleModMode" MinWidth="0" Padding="12,0"
+                                                Visibility="Collapsed"/>
+                                    </Grid>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                        <Button Content="打开文件夹" Style="{StaticResource LinkButton}" Click="OnOpenModFolder"/>
+                                        <Button Content="复制 ID" Style="{StaticResource LinkButton}" Click="OnCopyId" Margin="12,0,0,0"/>
+                                        <Button x:Name="BtnRenameMod" Content="重命名" Style="{StaticResource LinkButton}"
+                                                Click="OnRenameMod" Margin="12,0,0,0" IsEnabled="False"
                                                 ToolTip="也可以直接双击列表里的名字改；只对本地 addons 有效"/>
-                                    </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                        <Button Content="启用" Click="OnEnableSelected" Width="84"/>
-                                        <Button Content="禁用" Click="OnDisableSelected" Width="84" Margin="8,0,0,0"/>
-                                    </StackPanel>
-                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
-                                        <Button Content="复制到 addons" Click="OnLocalizeSelected" MinWidth="0"/>
-                                        <Button Content="改回工坊读取" Click="OnRestoreWorkshopMode" MinWidth="0" Margin="8,0,0,0"/>
                                     </StackPanel>
 
                                     <Border BorderBrush="{DynamicResource BrushBorder}" BorderThickness="0,1,0,0"
-                                            Margin="0,14,0,0" Padding="0,10,0,0">
-                                        <StackPanel>
-                                            <Button Content="删除这个 mod…" Click="OnDeleteMod" MinWidth="0"
-                                                    HorizontalAlignment="Left" Padding="14,0"
-                                                    Foreground="{DynamicResource BrushAccent}"/>
-                                            <TextBlock Text="文件移到管理器 backup\mod_removed_…，可恢复。"
-                                                       Foreground="{DynamicResource BrushFaint}" FontSize="11"
-                                                       TextWrapping="Wrap" Margin="0,6,0,0"/>
-                                        </StackPanel>
+                                            Margin="0,16,0,0" Padding="0,8,0,0">
+                                        <Button Content="删除这个 mod" Click="OnDeleteMod" MinWidth="0" Padding="0"
+                                                HorizontalAlignment="Left" Background="Transparent" BorderThickness="0"
+                                                Foreground="{DynamicResource BrushAccent}"
+                                                ToolTip="vpk 与同名预览图移到管理器 backup\mod_removed_…，可恢复"/>
                                     </Border>
                                 </StackPanel>
                             </ScrollViewer>
@@ -393,6 +399,11 @@
                 <!-- 创意工坊 -->
                 <TabItem Header="创意工坊">
                     <views:WorkshopPage x:Name="WorkshopPage"/>
+                </TabItem>
+
+                <!-- 恢复 -->
+                <TabItem Header="恢复">
+                    <views:RecoveryPage x:Name="RecoveryPage"/>
                 </TabItem>
 
                 <!-- 配置 -->
@@ -448,6 +459,146 @@
                             </Border>
                         </Grid>
                     </Grid>
+                </TabItem>
+
+                <!-- 设置 -->
+                <TabItem Header="设置">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <Grid Width="920" HorizontalAlignment="Center" Margin="32,18,32,24">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="440"/>
+                                <ColumnDefinition Width="40"/>
+                                <ColumnDefinition Width="440"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- 左：外观 -->
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="外观" FontSize="13" FontWeight="SemiBold"/>
+
+                                <Grid Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="72"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="主题" Foreground="{DynamicResource BrushSub}" VerticalAlignment="Center"/>
+                                    <CheckBox Grid.Column="1" x:Name="ChkDark" Content="夜间模式"
+                                              Checked="OnThemeChanged" Unchecked="OnThemeChanged"/>
+                                </Grid>
+
+                                <Grid Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="72"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="背景" Foreground="{DynamicResource BrushSub}" VerticalAlignment="Center"/>
+                                    <CheckBox Grid.Column="1" x:Name="ChkBgEnable" Content="启用自定义背景"
+                                              Checked="OnBgEnableChanged" Unchecked="OnBgEnableChanged"/>
+                                </Grid>
+
+                                <StackPanel Orientation="Horizontal" Margin="72,8,0,0">
+                                    <Button Content="选择图片" Click="OnPickBackground" MinWidth="0" Padding="12,0"/>
+                                    <Button Content="清除" Click="OnClearBackground" MinWidth="0" Padding="12,0" Margin="8,0,0,0"/>
+                                </StackPanel>
+                                <TextBlock x:Name="BgPathText" FontSize="11" Foreground="{DynamicResource BrushFaint}"
+                                           TextTrimming="CharacterEllipsis" Margin="72,6,0,0"
+                                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="72"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="36"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="模糊" Foreground="{DynamicResource BrushSub}" VerticalAlignment="Center"/>
+                                    <Slider Grid.Column="1" x:Name="SliderBlur" Minimum="0" Maximum="60" Margin="0,0,12,0"
+                                            TickFrequency="5" ValueChanged="OnBgSlider"/>
+                                    <TextBlock Grid.Column="2" VerticalAlignment="Center" FontSize="11"
+                                               Foreground="{DynamicResource BrushFaint}"
+                                               Text="{Binding Value, ElementName=SliderBlur, StringFormat={}{0:0}}"/>
+                                </Grid>
+
+                                <Grid Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="72"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="36"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="淡化" Foreground="{DynamicResource BrushSub}" VerticalAlignment="Center"/>
+                                    <Slider Grid.Column="1" x:Name="SliderOpacity" Minimum="0" Maximum="100" Margin="0,0,12,0"
+                                            TickFrequency="5" ValueChanged="OnBgSlider"/>
+                                    <TextBlock Grid.Column="2" VerticalAlignment="Center" FontSize="11"
+                                               Foreground="{DynamicResource BrushFaint}"
+                                               Text="{Binding Value, ElementName=SliderOpacity, StringFormat={}{0:0}}"/>
+                                </Grid>
+                                <TextBlock Text="淡化越高背景越淡；文字下面始终留一层遮罩。" FontSize="11"
+                                           Foreground="{DynamicResource BrushSub}" Margin="72,6,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+
+                            <!-- 右：数据与重置 -->
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="数据" FontSize="13" FontWeight="SemiBold"/>
+
+                                <Grid Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="72"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="数据目录" Foreground="{DynamicResource BrushSub}" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" x:Name="DataPathText" FontSize="11" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource BrushSub}" VerticalAlignment="Center" Margin="0,0,10,0"
+                                               ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                    <Button Grid.Column="2" Content="更改" Click="OnChangeDataDir" MinWidth="0" Padding="12,0"/>
+                                </Grid>
+
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="72"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="addonlist" Foreground="{DynamicResource BrushSub}" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="备份写到 addons 目录，文件名带时间戳" FontSize="11"
+                                               TextWrapping="Wrap" Foreground="{DynamicResource BrushSub}"
+                                               VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <Button Grid.Column="2" x:Name="BtnBackup" Content="立即备份"
+                                            Click="OnBackupAddonList" MinWidth="0" Padding="12,0"/>
+                                </Grid>
+
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="72"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="工坊标题" Foreground="{DynamicResource BrushSub}" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="只补缺失或没有中文名的条目；联网读一次后缓存在本地"
+                                               FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource BrushSub}"
+                                               VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <Button Grid.Column="2" x:Name="BtnWorkshopTitles" Content="联网补齐"
+                                            Click="OnFetchWorkshopTitles" MinWidth="0" Padding="12,0"/>
+                                </Grid>
+
+                                <Border BorderBrush="{DynamicResource BrushBorder}" BorderThickness="0,1,0,0"
+                                        Margin="0,18,0,0" Padding="0,16,0,0"/>
+                                <TextBlock Text="重置与清理" FontSize="13" FontWeight="SemiBold"/>
+
+                                <Grid Margin="0,10,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="72"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="重置" Foreground="{DynamicResource BrushSub}" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="恢复默认设置，或连同设置与缓存一起清除"
+                                               FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource BrushSub}"
+                                               VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <Button Grid.Column="2" Content="重置" Click="OnResetSettings" MinWidth="0" Padding="12,0"
+                                            Foreground="{DynamicResource BrushAccent}"/>
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                    </ScrollViewer>
                 </TabItem>
 
                 <!-- 关于 -->
@@ -509,9 +660,7 @@
                 BorderThickness="0,1,0,0" Padding="14,7">
             <DockPanel>
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                    <Button Content="全选启用" ToolTip="全部启用（当前筛选）" Click="OnEnableAll" Padding="10,3" Height="26" FontSize="11"/>
-                    <Button Content="全选禁用" ToolTip="全部禁用（当前筛选）" Click="OnDisableAll" Padding="10,3" Height="26" FontSize="11" Margin="8,0,0,0"/>
-                    <Button Content="导出 CSV" ToolTip="导出清单 CSV" Click="OnExportCsv" Padding="10,3" Height="26" FontSize="11" Margin="8,0,0,0"/>
+                    <Button Content="导出 CSV" ToolTip="导出清单 CSV" Click="OnExportCsv" Padding="10,3" Height="26" FontSize="11"/>
                 </StackPanel>
                 <TextBlock x:Name="StatusText" Foreground="{DynamicResource BrushSub}" VerticalAlignment="Center"/>
             </DockPanel>

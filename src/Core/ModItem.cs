@@ -9,6 +9,7 @@ namespace L4D2ModManager.Core
     public sealed class ModItem : INotifyPropertyChanged
     {
         private bool _enabled;
+        private bool? _pendingEnabled;
         private string _workshopTitle;
 
         public string Id { get; set; }                 // 工坊 ID 或文件名
@@ -102,7 +103,39 @@ namespace L4D2ModManager.Core
                 if (_enabled == value) return;
                 _enabled = value;
                 OnPropertyChanged(nameof(Enabled));
+                OnPropertyChanged(nameof(EffectiveEnabled));
                 OnPropertyChanged(nameof(StateText));
+            }
+        }
+
+        /// <summary>
+        /// 表头批量勾选只记「待保存」的值，不马上写 addonlist。
+        /// 单个 mod 的勾选走 <see cref="EffectiveEnabled"/>，会立即落盘。
+        /// </summary>
+        public bool? PendingEnabled
+        {
+            get => _pendingEnabled;
+            set
+            {
+                if (_pendingEnabled == value) return;
+                _pendingEnabled = value;
+                OnPropertyChanged(nameof(PendingEnabled));
+                OnPropertyChanged(nameof(EffectiveEnabled));
+                OnPropertyChanged(nameof(HasPending));
+            }
+        }
+
+        public bool HasPending => _pendingEnabled.HasValue;
+
+        /// <summary>列表显示值：有未保存改动时显示待保存值，否则就是真实状态。</summary>
+        public bool EffectiveEnabled
+        {
+            get => _pendingEnabled ?? _enabled;
+            set
+            {
+                // 用户单独点了这一行：当作明确操作，立即生效，并放弃这一行的待保存值
+                if (_pendingEnabled.HasValue) PendingEnabled = null;
+                Enabled = value;
             }
         }
 

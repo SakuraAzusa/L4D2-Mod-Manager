@@ -77,6 +77,20 @@ namespace L4D2ModManager.Core
 
         public void RaiseChanged() => Changed?.Invoke(this, EventArgs.Empty);
 
+        /// <summary>重置为默认列宽（设置页「只重置设置」用）。</summary>
+        public void Reset()
+        {
+            NameWidth = 300;
+            IdWidth = 76;
+            CategoryWidth = 88;
+            CharacterWidth = 72;
+            SizeWidth = 74;
+            AddedWidth = 76;
+            NoteWidth = 68;
+            NameAutoFill = true;
+            RaiseChanged();
+        }
+
         private static readonly Dictionary<string, double> MinWidths = new Dictionary<string, double>(StringComparer.Ordinal)
         {
             ["name"] = MinNameWidth,

@@ -304,8 +304,6 @@ namespace L4D2ModManager.Views
             }
         }
 
-        private void OnRefreshPlugins(object sender, RoutedEventArgs e) => RefreshPlugins();
-
         private void OnPluginToggle(object sender, RoutedEventArgs e)
         {
             if (_syncing) return;

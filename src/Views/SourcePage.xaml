@@ -17,7 +17,7 @@
                            Foreground="{DynamicResource BrushSub}" Margin="6,4,0,6"/>
 
                 <TextBlock DockPanel.Dock="Bottom" TextWrapping="Wrap" FontSize="11"
-                           Foreground="{DynamicResource BrushFaint}" Margin="6,0,6,6"
+                           Foreground="{DynamicResource BrushSub}" Margin="6,0,6,6"
                            Text="这里只列本机已有的文件。找新 mod 去「创意工坊」页。"/>
 
                 <ListBox x:Name="NavList" SelectionChanged="OnNavChanged"
@@ -54,16 +54,15 @@
                         BorderThickness="0,0,0,1">
                     <DockPanel>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Content="导入压缩包…" Click="OnImportArchive" Style="{StaticResource AccentButton}"
+                            <Button Content="导入压缩包" Click="OnImportArchive" Style="{StaticResource AccentButton}"
                                     MinWidth="0" Padding="12,0"/>
-                            <Button Content="导入文件夹…" Click="OnImportFolder" Margin="8,0,0,0"
+                            <Button Content="导入文件夹" Click="OnImportFolder" Margin="8,0,0,0"
                                     MinWidth="0" Padding="12,0"/>
                             <Button Content="打开目录" Click="OnOpenPluginsDir" Margin="8,0,0,0" MinWidth="0"/>
-                            <Button Content="刷新" Click="OnRefreshPlugins" Margin="8,0,0,0" MinWidth="0" Padding="10,0"/>
                         </StackPanel>
                         <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
                             <TextBlock Text="外部插件" FontWeight="SemiBold" Foreground="{DynamicResource BrushSub}"/>
-                            <TextBlock x:Name="PlatformText" Foreground="{DynamicResource BrushFaint}"
+                            <TextBlock x:Name="PlatformText" Foreground="{DynamicResource BrushSub}"
                                        FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"/>
                             <TextBlock x:Name="ImportState" Foreground="{DynamicResource BrushAccent}"
                                        FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap" MaxHeight="30"
@@ -143,7 +142,7 @@
                     </ListBox>
 
                     <TextBlock x:Name="PluginEmpty" Text="未检测到 SourceMod 插件。导入插件包后会显示在这里。"
-                               Foreground="{DynamicResource BrushFaint}" FontSize="11" TextWrapping="Wrap"
+                               Foreground="{DynamicResource BrushSub}" FontSize="11" TextWrapping="Wrap"
                                VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,20"
                                Visibility="Collapsed"/>
                 </Grid>
@@ -157,11 +156,11 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0" VerticalAlignment="Center">
                             <CheckBox x:Name="ChkInsecure" Content="启动项 -insecure" Click="OnInsecureToggle"/>
-                            <TextBlock x:Name="LaunchState" Foreground="{DynamicResource BrushFaint}" FontSize="11"
+                            <TextBlock x:Name="LaunchState" Foreground="{DynamicResource BrushSub}" FontSize="11"
                                        TextWrapping="Wrap" Margin="0,4,0,0"/>
                         </StackPanel>
                         <TextBlock x:Name="InsecureHint" Grid.Column="1" VerticalAlignment="Center"
-                                   Foreground="{DynamicResource BrushFaint}" FontSize="11"
+                                   Foreground="{DynamicResource BrushSub}" FontSize="11"
                                    TextWrapping="Wrap" Margin="24,0,0,0"
                                    Text="第三方插件常要求它。会关掉 VAC，只建议单机或自建服使用。"/>
                     </Grid>
@@ -264,7 +263,7 @@
                                         <ColumnDefinition Width="{Binding Source={x:Static core:ModColumns.Current}, Path=NoteWidth, Converter={StaticResource PxWidth}}"/>
                                     </Grid.ColumnDefinitions>
                                     <CheckBox Grid.Column="0"
-                                              IsChecked="{Binding Enabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                              IsChecked="{Binding EffectiveEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     <TextBlock Grid.Column="1" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"
                                                ToolTip="{Binding DisplayName}"
@@ -291,7 +290,7 @@
                     </ListBox>
 
                     <TextBlock x:Name="ModEmpty" Text="这一类还没有 mod。"
-                               Foreground="{DynamicResource BrushFaint}" FontSize="11"
+                               Foreground="{DynamicResource BrushSub}" FontSize="11"
                                VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,0,0,20"
                                Visibility="Collapsed"/>
                 </Grid>

@@ -6,7 +6,7 @@
 
 管理本地 MOD 与创意工坊 VPK，SourceMod 插件，编辑 cfg 与浏览创意工坊
 
-![version](https://img.shields.io/badge/version-v1.2.1-c0392b)
+![version](https://img.shields.io/badge/version-v1.2.3-c0392b)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-2f80ed)
 ![.NET](https://img.shields.io/badge/.NET-8.0-512bd4)
 ![license](https://img.shields.io/badge/license-MIT-2ea44f)
@@ -40,6 +40,7 @@
 - 同时管理 `addons\*.vpk` 与 `addons\workshop\*.vpk`
 - 自动分类：地图、武器、近战、皮肤、特感、音效、特效、界面、材质、脚本
 - 关键字搜索、分类筛选、导出 CSV
+- **右键菜单**：行上右键即可启用/禁用、复制到 addons 或改回工坊读取、在创意工坊打开、打开文件夹、复制 ID、重命名、删除；菜单项按当前 mod 的状态与来源切换
 - 失效条目检测：`addonlist.txt` 里有记录但文件已不在的，一键清掉
 - 脚本入口冲突提示：多个 vscript 插件都带 `director_base_addon.nut` 时给出警告
 - **删除 mod**：选中后一键删除，vpk 和同名预览图移到 `backup\mod_removed_…`，同时清掉 `addonlist.txt` 里的记录
@@ -74,11 +75,17 @@
 - **全部下载 + 仅本地读取**：下完顺手把所有工坊项在 addonlist 里静默，之后游戏只挂载 addons 根目录
 - 工坊浏览页里已订阅的条目会带一个「已订阅」标记，方便不重复下载
 
-### 配置与外观
+### 恢复：误删的东西
+
+- 删除的 mod 先收在这里，按本地 addons / 创意工坊分组
+- 恢复会搬回 addons，同名自动改名成「(恢复 2)」；永久删除要确认两次，也可以一键清空
+
+### 配置与设置
 
 - 内置 cfg 编辑器：列出 `left4dead2\cfg` 下的配置文件，保留原编码（UTF-8 / GBK / BOM），保存前备份
+- 设置页集中放外观、addonlist 备份、工坊标题补齐、数据目录（可更换）与重置
 - 日间 / 夜间主题，设置自动保存
-- 自定义背景：可调模糊度与透明度
+- 自定义背景：可调模糊度与淡化程度
 
 ## 截图
 
@@ -89,6 +96,10 @@
 | 创意工坊 | 配置 |
 | --- | --- |
 | ![创意工坊](assets/screenshots/workshop.png) | ![配置](assets/screenshots/cfg.png) |
+
+**恢复页 · 误删的东西**：按本地 addons / 创意工坊分组，可直接恢复或永久删除。
+
+![恢复](assets/screenshots/recovery.png)
 
 **关于页 · 自定义背景**：换成角色皮肤壁纸也照样能读，滑块会同步压暗内容区。
 
@@ -123,7 +134,7 @@
    └─ steamcmd\          需要用到 SteamCMD 时才下载
 ```
 
-- 游戏目录不可写时，自动写入 `%APPDATA%\L4D2ModManager`
+- 游戏目录不可写时，自动写入 `%APPDATA%\L4D2ModManager`；也可以在设置页把数据目录改到别处（设置、缓存、恢复备份一起复制，重启生效）
 - `addonlist.txt` 的备份仍放在 `left4dead2\addons\addonlist.backup-*.txt`，cfg 备份放在原文件旁边
 
 ## 从源码构建
@@ -155,6 +166,8 @@ dotnet publish -c Release -r win-x64 --self-contained false `
    │  ├─ WorkshopPage        创意工坊独立页
    │  ├─ WorkshopBrowser     工坊列表 / 详情 / 下载
    │  ├─ SubscribedPage      我的订阅：读本机 Steam 订阅清单
+   │  ├─ RecoveryPage        恢复：误删 mod 的恢复 / 永久删除
+   │  ├─ ResetDialog         重置设置或连数据一起清
    │  ├─ RenameDialog        本地 mod 改名
    │  ├─ PackPickerDialog    整合包多选安装
    │  ├─ FirstRunDialog      首次启动提示
@@ -170,6 +183,7 @@ dotnet publish -c Release -r win-x64 --self-contained false `
       ├─ SteamLocal          读本机 Steam 账号与订阅清单
       ├─ ModImportService    拖入的 VPK 校验与复制（不覆盖同名）
       ├─ ModRenameService    本地 vpk 改名（同步预览图与 addonlist）
+      ├─ RecoveryService     恢复页：扫描 / 恢复 / 永久删除 backup\mod_removed_*
       ├─ ModColumns          Mods / 来源两页共用的列宽
       ├─ WorkshopTitleCache  工坊标题缓存（只在点按钮时联网）
       ├─ Vdf                 KeyValues 解析（loginusers / subscriptions）

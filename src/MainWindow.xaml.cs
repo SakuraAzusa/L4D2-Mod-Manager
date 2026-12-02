@@ -34,6 +34,7 @@ namespace L4D2ModManager
         private bool _cfgHadBom;
         private bool _cfgDirty;
         private bool _bulkChange;
+        private bool _stagingBulk;
         private bool _backupDone;
         private bool _loading;
         private bool _loadingUi;
@@ -59,6 +60,11 @@ namespace L4D2ModManager
             SourcePage.RescanRequested += async () => await ReloadAsync();
             WorkshopPage.Downloaded += async (s, e) => await ReloadAsync();
             WorkshopPage.AddonsOnlyRequested += OnWorkshopAddonsOnlyRequested;
+            RecoveryPage.Restored += async msg =>
+            {
+                await ReloadAsync();
+                StatusText.Text = msg;
+            };
 
             // 两页共用的列宽：拖完落盘；窗口变窄时按比例收一下，别把右侧列裁掉
             ModColumns.Current.Changed += (s, e) =>
@@ -271,11 +277,185 @@ namespace L4D2ModManager
             ChkDark.IsChecked = _settings.DarkTheme;
             ChkBgEnable.IsChecked = _settings.BackgroundEnabled;
             SliderBlur.Value = _settings.BackgroundBlur;
-            SliderOpacity.Value = _settings.BackgroundOpacity;
+            SliderOpacity.Value = 100 - _settings.BackgroundOpacity;
             _loadingUi = false;
             ModColumns.Current.Apply(_settings.ColumnWidths);
             ModColumns.Current.NameAutoFill = _settings.ColumnNameAutoFill;
+            UpdateDataPath();
             ApplyBackgroundSettings();
+        }
+
+        private void UpdateDataPath()
+        {
+            if (DataPathText != null) DataPathText.Text = AppPaths.Describe();
+        }
+
+        private async void OnChangeDataDir(object sender, RoutedEventArgs e)
+        {
+            string oldDir = AppPaths.DataDir;
+            string target = PickFolder("选择数据目录（设置、缓存、恢复备份都放这里）");
+            if (string.IsNullOrEmpty(target)) return;
+
+            string oldFull = Path.GetFullPath(oldDir).TrimEnd('\\', '/');
+            string newFull = Path.GetFullPath(target).TrimEnd('\\', '/');
+            if (string.Equals(oldFull, newFull, StringComparison.OrdinalIgnoreCase)) return;
+
+            if (IsUnder(newFull, oldFull) || IsUnder(oldFull, newFull))
+            {
+                MessageBox.Show(this, "新目录不能选在当前数据目录里面，也不能包含当前数据目录。",
+                    "更改数据目录", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            string error = AppPaths.CheckWritable(newFull);
+            if (error != null)
+            {
+                MessageBox.Show(this, "这个目录写不进去：\n" + error, "更改数据目录",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            bool hasData = File.Exists(Path.Combine(newFull, "settings.json"));
+            if (hasData)
+            {
+                var r = MessageBox.Show(this,
+                    "目标目录里已经有管理器数据，切换后直接使用那边的设置与缓存。\n\n" + newFull + "\n\n继续吗？",
+                    "更改数据目录", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (r != MessageBoxResult.Yes) return;
+            }
+            else
+            {
+                var r = MessageBox.Show(this,
+                    "把当前数据复制到新目录？\n\n从：" + oldDir + "\n到：" + newFull +
+                    "\n\n设置、预览缓存、恢复备份都会一起复制。\n\n" +
+                    "选「否」则直接使用空目录（设置会回到默认）。",
+                    "更改数据目录", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+                if (r == MessageBoxResult.Cancel || r == MessageBoxResult.None) return;
+                if (r == MessageBoxResult.Yes)
+                {
+                    string copyError = null;
+                    Mouse.OverrideCursor = Cursors.Wait;
+                    try { copyError = await System.Threading.Tasks.Task.Run(() => AppPaths.CopyDataTo(newFull)); }
+                    finally { Mouse.OverrideCursor = null; }
+
+                    if (copyError != null)
+                    {
+                        MessageBox.Show(this, "复制数据失败，没有切换：\n" + copyError,
+                            "更改数据目录", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        return;
+                    }
+                }
+            }
+
+            error = AppPaths.WriteDataDirPointer(newFull);
+            if (error != null)
+            {
+                MessageBox.Show(this, "切换失败：\n" + error, "更改数据目录",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            var restart = MessageBox.Show(this,
+                "数据目录已切换，重启程序后生效。\n\n现在重启吗？",
+                "更改数据目录", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (restart == MessageBoxResult.Yes) RestartApp();
+            else StatusText.Text = "数据目录已切换，重启后生效：" + newFull;
+        }
+
+        private static bool IsUnder(string path, string parent)
+        {
+            string p = Path.GetFullPath(parent).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            string c = Path.GetFullPath(path).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+            return c.StartsWith(p, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private void OnResetSettings(object sender, RoutedEventArgs e)
+        {
+            var scope = ResetDialog.Prompt(this);
+            if (scope == ResetScope.None) return;
+
+            if (scope == ResetScope.Everything)
+            {
+                var confirm = MessageBox.Show(this,
+                    "会删除 settings.json、预览缓存和工坊标题缓存，并把设置恢复默认。\n\n" +
+                    "恢复页里的 mod 备份会保留；游戏目录不变。\n\n继续吗？",
+                    "重置并清除数据", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+                if (confirm != MessageBoxResult.Yes) return;
+            }
+
+            var keep = _settings;
+            var errors = new System.Collections.Generic.List<string>();
+
+            if (scope == ResetScope.Everything)
+            {
+                try { if (File.Exists(AppPaths.SettingsFile)) File.Delete(AppPaths.SettingsFile); }
+                catch (Exception ex) { errors.Add("settings.json：" + ex.Message); }
+
+                try { if (Directory.Exists(AppPaths.CacheDir)) Directory.Delete(AppPaths.CacheDir, true); }
+                catch (Exception ex) { errors.Add("预览缓存：" + ex.Message); }
+
+                try
+                {
+                    string titles = Path.Combine(AppPaths.DataDir, "workshop-titles.json");
+                    if (File.Exists(titles)) File.Delete(titles);
+                }
+                catch (Exception ex) { errors.Add("工坊标题缓存：" + ex.Message); }
+            }
+
+            _settings = new AppSettings
+            {
+                GamePath = _gamePath ?? keep?.GamePath,
+                FirstRunShown = true,
+                // 「仅本地读取」是 addonlist 的实际状态，跟着保留，避免开关和文件对不上
+                AddonsOnlyMode = keep?.AddonsOnlyMode ?? false,
+                WorkshopSnapshot = keep?.WorkshopSnapshot
+            };
+            _settings.Save();
+
+            ModColumns.Current.Reset();
+            _backupDone = true;
+            ApplyUiSettings();
+            ModColumns.Current.Fit(ColumnAreaWidth);
+            UpdateStatus();
+            UpdateWarnings();
+
+            if (errors.Count > 0)
+            {
+                MessageBox.Show(this,
+                    "部分内容没能删除（可能被占用），其余已重置：\n\n" + string.Join("\n", errors),
+                    "重置", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+
+            if (scope == ResetScope.SettingsOnly)
+            {
+                StatusText.Text = "设置已恢复默认；游戏目录、缓存和恢复备份都没动";
+                return;
+            }
+
+            var restart = MessageBox.Show(this,
+                "设置与缓存已清除。建议重启程序让界面彻底回到初始状态。\n\n现在重启吗？",
+                "重置", MessageBoxButton.YesNo, MessageBoxImage.Question);
+            if (restart == MessageBoxResult.Yes) RestartApp();
+        }
+
+        private void RestartApp()
+        {
+            try
+            {
+                string exe = Environment.ProcessPath;
+                if (string.IsNullOrEmpty(exe)) return;
+                Process.Start(new ProcessStartInfo(exe)
+                {
+                    UseShellExecute = true,
+                    WorkingDirectory = Path.GetDirectoryName(exe) ?? ""
+                });
+                Application.Current.Shutdown();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "重启失败，请手动关闭再打开：\n" + ex.Message, "重置",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private void ShowFirstRunNotice()
@@ -293,6 +473,14 @@ namespace L4D2ModManager
 
         private void OnClosing(object sender, CancelEventArgs e)
         {
+            if (HasPendingChanges())
+            {
+                var pending = MessageBox.Show(this,
+                    "还有没保存的启停改动，直接退出会丢掉这些标记。\n\n仍然退出吗？",
+                    "退出", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (pending != MessageBoxResult.Yes) { e.Cancel = true; return; }
+            }
+
             if (_cfgDirty)
             {
                 var r = MessageBox.Show(this, "配置文件有未保存的修改，仍然退出吗？", "确认",
@@ -312,6 +500,7 @@ namespace L4D2ModManager
         private async System.Threading.Tasks.Task ReloadAsync()
         {
             if (_gamePath == null) return;
+            string keepKey = (ModList.SelectedItem as ModItem)?.AddonListKey;
             SetBusy("正在扫描工坊与 addons 目录…");
             string cacheDir = AppPaths.CacheDir;
 
@@ -322,6 +511,7 @@ namespace L4D2ModManager
             _addonList = AddonListFile.Load(scan.AddonsDir);
             _mods = scan.Mods;
             _backupDone = false;
+            UpdatePendingBar();
 
             foreach (var m in _mods) m.PropertyChanged += OnModPropertyChanged;
 
@@ -333,6 +523,18 @@ namespace L4D2ModManager
             ApplySort();
             ModList.ItemsSource = _view;
 
+            // 切换读取方式后重新扫描，选中项尽量留在原地
+            if (!string.IsNullOrEmpty(keepKey))
+            {
+                var again = _view.Cast<ModItem>()
+                    .FirstOrDefault(x => string.Equals(x.AddonListKey, keepKey, StringComparison.OrdinalIgnoreCase));
+                if (again != null)
+                {
+                    ModList.SelectedItem = again;
+                    ModList.ScrollIntoView(again);
+                }
+            }
+
             RebuildCategories();
             UpdateWarnings();
             UpdateStatus();
@@ -341,6 +543,7 @@ namespace L4D2ModManager
             SourcePage.SetContext(_gamePath, steamCmd);
             SourcePage.SetMods(_mods);
             WorkshopPage.SetContext(_gamePath, steamCmd);
+            RecoveryPage.SetContext(_gamePath);
             SetBusy(null);
         }
 
@@ -437,14 +640,8 @@ namespace L4D2ModManager
             if (ChkAll == null) return;
             _syncAllCheck = true;
             var items = _view?.Cast<ModItem>().ToList();
-            if (items == null || items.Count == 0)
-                ChkAll.IsChecked = false;
-            else if (items.All(m => m.Enabled))
-                ChkAll.IsChecked = true;
-            else if (items.Any(m => m.Enabled))
-                ChkAll.IsChecked = null;
-            else
-                ChkAll.IsChecked = false;
+            // 勾上 = 当前筛选的 mod 全部启用；有任意一个禁用就不勾，点一下等于全部启用
+            ChkAll.IsChecked = items != null && items.Count > 0 && items.All(m => m.EffectiveEnabled);
             _syncAllCheck = false;
         }
 
@@ -547,6 +744,13 @@ namespace L4D2ModManager
                     "加入 mod", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
+        private void OnTabChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (RecoveryPage == null || !ReferenceEquals(e.OriginalSource, MainTabs)) return;
+            if (MainTabs.SelectedItem is TabItem tab && string.Equals(tab.Header?.ToString(), "恢复", StringComparison.Ordinal))
+                RecoveryPage.Refresh();
+        }
+
         private void OnClearSourceFilter(object sender, RoutedEventArgs e)
         {
             _sourceFilter = null;
@@ -606,20 +810,25 @@ namespace L4D2ModManager
 
             if (_sourceFilter == "src:local" && m.IsWorkshop) return false;
             if (_sourceFilter == "src:workshop" && !m.IsWorkshop) return false;
-            if ((CategoryList?.SelectedItem as CategoryFilter)?.Key == "recent" && !IsRecentlyAdded(m)) return false;
 
             var cat = CategoryList?.SelectedItem as CategoryFilter;
-            if (cat != null && !string.IsNullOrEmpty(cat.Key))
+            string key = cat?.Key ?? "";
+            if (key == "recent")
             {
-                if (cat.Key == "src:local")
-                {
-                    if (m.IsWorkshop) return false;
-                }
-                else if (cat.Key == "src:workshop")
-                {
-                    if (!m.IsWorkshop) return false;
-                }
-                else if (!m.Categories.Contains(cat.Key, StringComparer.OrdinalIgnoreCase)) return false;
+                // 「最近加入」是时间筛选，不是 mod 自带的分类，别再去 Categories 里找
+                if (!IsRecentlyAdded(m)) return false;
+            }
+            else if (key == "src:local")
+            {
+                if (m.IsWorkshop) return false;
+            }
+            else if (key == "src:workshop")
+            {
+                if (!m.IsWorkshop) return false;
+            }
+            else if (!string.IsNullOrEmpty(key) && !m.Categories.Contains(key, StringComparer.OrdinalIgnoreCase))
+            {
+                return false;
             }
 
             string q = SearchBox?.Text?.Trim();
@@ -686,6 +895,13 @@ namespace L4D2ModManager
 
         private void OnModPropertyChanged(object sender, PropertyChangedEventArgs e)
         {
+            if (e.PropertyName == nameof(ModItem.PendingEnabled))
+            {
+                if (!_stagingBulk) UpdatePendingBar();
+                if (ReferenceEquals(ModList?.SelectedItem, sender)) UpdateDetailButtons();
+                return;
+            }
+
             if (_addonList == null) return;
             if (e.PropertyName != nameof(ModItem.Enabled)) return;
             if (sender is not ModItem m) return;
@@ -706,6 +922,7 @@ namespace L4D2ModManager
             }
             UpdateStatus();
             if (!_bulkChange) UpdateWarnings();
+            if (ReferenceEquals(ModList?.SelectedItem, m)) UpdateDetailButtons();
         }
 
         private void OnCategoryChanged(object sender, SelectionChangedEventArgs e)
@@ -732,11 +949,94 @@ namespace L4D2ModManager
             ApplySort();
         }
 
+        /// <summary>表头勾选只做标记，点「保存修改」才真正写 addonlist。</summary>
         private void OnToggleAll(object sender, RoutedEventArgs e)
         {
             if (_syncAllCheck || _view == null) return;
-            if (ChkAll.IsChecked == true) BulkSet(true);
-            else if (ChkAll.IsChecked == false) BulkSet(false);
+            if (ChkAll.IsChecked == null) return;
+
+            bool target = ChkAll.IsChecked == true;
+            var targets = _view.Cast<ModItem>().Where(m => m.EffectiveEnabled != target).ToList();
+
+            _stagingBulk = true;
+            foreach (var m in targets) m.PendingEnabled = target;
+            _stagingBulk = false;
+
+            UpdatePendingBar();
+            SyncAllCheck();
+            if (targets.Count > 0)
+                StatusText.Text = $"已标记 {targets.Count} 个 mod 为{(target ? "启用" : "禁用")}，点「保存修改」后才写入 addonlist";
+        }
+
+        private void OnSavePending(object sender, RoutedEventArgs e)
+        {
+            var changed = _mods
+                .Where(m => m.PendingEnabled.HasValue && m.PendingEnabled.Value != m.Enabled)
+                .ToList();
+            if (changed.Count == 0) { UpdatePendingBar(); SyncAllCheck(); return; }
+
+            int skipped = 0;
+            _stagingBulk = true;
+            _bulkChange = true;
+            foreach (var m in changed)
+            {
+                bool target = m.PendingEnabled.Value;
+                if (target && _settings?.AddonsOnlyMode == true && m.IsWorkshop)
+                {
+                    m.PendingEnabled = null;
+                    skipped++;
+                    continue;
+                }
+                m.PendingEnabled = null;
+                m.Enabled = target;
+            }
+            _bulkChange = false;
+            _stagingBulk = false;
+
+            string backup = _addonList?.Save(true);
+            if (backup != null) _backupDone = true;
+
+            UpdatePendingBar();
+            SyncAllCheck();
+            UpdateStatus();
+            UpdateWarnings();
+
+            StatusText.Text = $"已保存 {changed.Count - skipped} 个 mod 的启停" +
+                              (backup != null ? "，addonlist 已备份" : "") +
+                              (skipped > 0 ? $"；{skipped} 个工坊 mod 因「仅本地读取」保持禁用" : "");
+        }
+
+        private void OnDiscardPending(object sender, RoutedEventArgs e)
+        {
+            _stagingBulk = true;
+            foreach (var m in _mods.Where(x => x.PendingEnabled.HasValue)) m.PendingEnabled = null;
+            _stagingBulk = false;
+
+            UpdatePendingBar();
+            SyncAllCheck();
+            UpdateStatus();
+            StatusText.Text = "已撤销未保存的启停改动";
+        }
+
+        private void UpdatePendingBar()
+        {
+            if (PendingBar == null) return;
+
+            var pending = _mods
+                .Where(m => m.PendingEnabled.HasValue && m.PendingEnabled.Value != m.Enabled)
+                .ToList();
+            if (pending.Count == 0)
+            {
+                PendingBar.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            int on = pending.Count(m => m.PendingEnabled == true);
+            int off = pending.Count - on;
+            string detail = on > 0 && off > 0 ? $"启用 {on}、禁用 {off}"
+                          : on > 0 ? $"全部启用 {on}" : $"全部禁用 {off}";
+            PendingText.Text = $"未保存：{pending.Count} 个 mod 的启停改动（{detail}）";
+            PendingBar.Visibility = Visibility.Visible;
         }
 
         private void OnModSelected(object sender, SelectionChangedEventArgs e)
@@ -746,31 +1046,169 @@ namespace L4D2ModManager
             {
                 PreviewImage.Source = null;
                 DetailTitle.Text = "未选择";
+                DetailTitle.ToolTip = null;
                 DetailMeta.Text = "";
                 DetailChars.Text = "";
                 DetailContent.Text = "";
                 BtnRenameMod.IsEnabled = false;
+                UpdateDetailButtons();
                 return;
             }
 
-            string idLine = m.IsWorkshop ? $"工坊 ID: {m.Id}" : $"文件名: {m.FileName}";
+            string idLine = m.IsWorkshop ? $"工坊 ID {m.Id}" : m.FileName;
             DetailTitle.Text = m.DisplayName;
-            DetailMeta.Text = $"{idLine}　　大小: {m.SizeText}　　文件: {m.FileCount} 个\n" +
-                              $"来源: {m.SourceText}　　状态: {m.StateText}" +
-                              (m.InAddonList ? "" : "（未登记，改动任意开关后写入 addonlist）") +
-                              (string.IsNullOrEmpty(m.Author) ? "" : $"\n作者: {m.Author}") +
-                              $"\n标题来源: {m.NameSourceText}";
+            DetailTitle.ToolTip = "标题来源：" + m.NameSourceText;
+            DetailMeta.Text = $"{idLine}　·　{m.SizeText}　·　{m.FileCount} 个文件\n" +
+                              $"来源 {m.SourceText}" +
+                              (string.IsNullOrEmpty(m.Author) ? "" : $"　·　作者 {m.Author}");
 
             BtnRenameMod.IsEnabled = m.CanRename;
             BtnRenameMod.ToolTip = m.CanRename
                 ? "重命名 addons 里的真实文件（同步 addonlist）"
                 : "工坊目录的文件由 Steam 管理，不能改名";
-            DetailChars.Text = "角色: " + (m.Characters.Count > 0 ? string.Join("、", m.Characters) : "—") +
-                               "\n分类: " + m.CategoryText +
-                               "\n入口: " + (m.HasScriptEntry ? "含 director_base_addon.nut" : (m.HasScript ? "含 vscript（无入口）" : "无脚本"));
-            DetailContent.Text = string.IsNullOrEmpty(m.ContentSummary) ? "" : "内容: " + m.ContentSummary;
+            DetailChars.Text = "角色：" + (m.Characters.Count > 0 ? string.Join("、", m.Characters) : "—") +
+                               "\n分类：" + m.CategoryText +
+                               (m.HasScript
+                                   ? "\n脚本：" + (m.HasScriptEntry ? "含入口 director_base_addon.nut" : "含 vscript，无入口")
+                                   : "");
+            DetailContent.Text = string.IsNullOrEmpty(m.ContentSummary) ? "" : "内容：" + m.ContentSummary;
 
             PreviewImage.Source = LoadImage(m.ImagePath);
+            UpdateDetailButtons();
+        }
+
+        // ================= 列表右键菜单 =================
+
+        private bool _rightClickEmpty;
+
+        /// <summary>右键先选中鼠标下面那一行，避免菜单作用在上一次选中的 mod 上。</summary>
+        private void OnModListRightClick(object sender, MouseButtonEventArgs e)
+        {
+            // 列表按分类分组时，ListBoxItem 的父级是 GroupItem，ContainerFromElement 找不到它，
+            // 所以自己沿视觉树往上找。
+            var container = FindRowContainer(e.OriginalSource as DependencyObject);
+            _rightClickEmpty = container?.DataContext is not ModItem;
+            if (container?.DataContext is ModItem m) ModList.SelectedItem = m;
+        }
+
+        private static ListBoxItem FindRowContainer(DependencyObject source)
+        {
+            while (source != null && source is not ListBoxItem)
+            {
+                source = source is Visual || source is System.Windows.Media.Media3D.Visual3D
+                    ? VisualTreeHelper.GetParent(source)
+                    : LogicalTreeHelper.GetParent(source);
+            }
+            return source as ListBoxItem;
+        }
+
+        /// <summary>菜单项按当前 mod 的实际情况切换：已启用/已禁用、直读还是工坊、能不能改名。</summary>
+        private void OnModMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            bool empty = _rightClickEmpty;
+            _rightClickEmpty = false;
+
+            if (empty || ModList.SelectedItem is not ModItem m)
+            {
+                e.Handled = true;
+                return;
+            }
+
+            bool on = m.EffectiveEnabled;
+            bool blockedByAddonsOnly = !on && m.IsWorkshop && _settings?.AddonsOnlyMode == true;
+
+            MenuToggleState.Header = on ? "禁用这个 mod" : "启用这个 mod";
+            MenuToggleState.IsEnabled = !blockedByAddonsOnly;
+            MenuToggleState.ToolTip = blockedByAddonsOnly
+                ? "「仅本地读取」开着时工坊 mod 不能启用，先关掉顶部的开关"
+                : "立即写入 addonlist 并备份";
+            ToolTipService.SetShowOnDisabled(MenuToggleState, true);
+
+            bool? local = ModLocalizedState(m);
+            MenuMode.Visibility = local.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            if (local.HasValue)
+            {
+                MenuMode.Header = local.Value ? "改回工坊读取" : "复制到 addons";
+                MenuMode.ToolTip = local.Value
+                    ? "禁用 addons 里的副本，改回 addons\\workshop 读取"
+                    : "把工坊 VPK 复制到 addons 根目录，可离线直读";
+            }
+
+            MenuWorkshopPage.Visibility = m.IsWorkshop ? Visibility.Visible : Visibility.Collapsed;
+            MenuCopyId.Header = m.IsWorkshop ? "复制工坊 ID" : "复制文件名";
+
+            MenuRename.IsEnabled = m.CanRename;
+            MenuRename.ToolTip = m.CanRename
+                ? "给 addons 里的真实文件改名，同步预览图和 addonlist"
+                : "工坊目录的文件由 Steam 管理，不能改名；可以先复制到 addons 再改";
+        }
+
+        private void OnOpenWorkshopPage(object sender, RoutedEventArgs e)
+        {
+            if (ModList.SelectedItem is not ModItem m || !m.IsWorkshop) return;
+            string url = "https://steamcommunity.com/sharedfiles/filedetails/?id=" + m.Id;
+            try
+            {
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                StatusText.Text = "已在浏览器打开工坊页面：" + m.DisplayName;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "打不开浏览器：\n" + ex.Message, "创意工坊",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        /// <summary>详情里的两个开关：启用状态、工坊/本地直读方式，都按当前选中项刷新。</summary>
+        private void UpdateDetailButtons()
+        {
+            if (BtnModState == null) return;
+            var m = ModList.SelectedItem as ModItem;
+            if (m == null)
+            {
+                BtnModState.IsEnabled = false;
+                BtnModState.IsChecked = false;
+                BtnModState.Content = "未选择";
+                BtnModState.ToolTip = null;
+                BtnModMode.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            BtnModState.IsEnabled = true;
+            BtnModState.IsChecked = m.EffectiveEnabled;
+            BtnModState.Content = m.EffectiveEnabled ? "已启用" : "已禁用";
+            BtnModState.ToolTip = m.HasPending
+                ? "有还没保存的批量改动；点这里会立即应用并清除这一条的待保存状态"
+                : (m.Enabled ? "点击禁用" : "点击启用");
+
+            bool? local = ModLocalizedState(m);
+            if (local == null)
+            {
+                BtnModMode.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            BtnModMode.Visibility = Visibility.Visible;
+            BtnModMode.Content = local.Value ? "改回工坊读取" : "复制到 addons";
+            BtnModMode.ToolTip = local.Value
+                ? "禁用 addons 里的副本，改回 addons\\workshop 读取"
+                : "把这个工坊 VPK 复制到 addons 根目录，可离线直读";
+        }
+
+        /// <summary>null = 这个 mod 没有工坊/本地直读两种读法；true = 当前走 addons 根目录副本。</summary>
+        private bool? ModLocalizedState(ModItem m)
+        {
+            if (m == null) return null;
+
+            string dir = _lastScan?.AddonsDir;
+            var rootEntry = _addonList?.Find(m.FileName);
+            bool rootOn = rootEntry != null
+                ? rootEntry.Enabled
+                : !string.IsNullOrEmpty(dir) && File.Exists(Path.Combine(dir, m.FileName));
+
+            if (m.IsWorkshop) return rootOn;
+            if (m.IsLocalCopy) return rootOn ? true : (bool?)null;
+            return null;
         }
 
         private static BitmapImage LoadImage(string path)
@@ -792,8 +1230,18 @@ namespace L4D2ModManager
         private async void OnRefresh(object sender, RoutedEventArgs e)
         {
             if (_gamePath == null) { OnPickGame(sender, e); return; }
+            if (HasPendingChanges())
+            {
+                var r = MessageBox.Show(this,
+                    "有还没保存的启停标记，刷新会丢掉这些标记（addonlist 不会变）。\n\n继续刷新吗？",
+                    "刷新", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (r != MessageBoxResult.Yes) { SyncAllCheck(); return; }
+            }
             await ReloadAsync();
         }
+
+        private bool HasPendingChanges() =>
+            _mods.Any(m => m.PendingEnabled.HasValue && m.PendingEnabled.Value != m.Enabled);
 
         private void OnPickGame(object sender, RoutedEventArgs e)
         {
@@ -819,6 +1267,7 @@ namespace L4D2ModManager
             _gamePath = p;
             _settings.GamePath = p;
             _settings.Save();
+            UpdateDataPath();
             _cfg = new CfgService(p);
             LoadCfgList();
             _ = ReloadAsync();
@@ -856,26 +1305,6 @@ namespace L4D2ModManager
             _addonList.RemoveMissing();
             _addonList.Save(true);
             _ = ReloadAsync();
-        }
-
-        private void OnEnableAll(object sender, RoutedEventArgs e) => BulkSet(true);
-        private void OnDisableAll(object sender, RoutedEventArgs e) => BulkSet(false);
-
-        private void BulkSet(bool enabled)
-        {
-            if (_view == null) return;
-            var targets = _view.Cast<ModItem>().Where(m => m.Enabled != enabled).ToList();
-            if (targets.Count == 0) return;
-
-            _bulkChange = true;
-            foreach (var m in targets) m.Enabled = enabled;
-            _bulkChange = false;
-
-            _addonList.Save(!_backupDone);
-            _backupDone = true;
-            _view.Refresh();
-            UpdateStatus();
-            UpdateWarnings();
         }
 
         // ================= 列宽 =================
@@ -1132,7 +1561,7 @@ namespace L4D2ModManager
                     "读取工坊标题", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return;
 
-            BtnWorkshopTitles.IsEnabled = false;
+            SetWorkshopTitleButtonsEnabled(false);
             StatusText.Text = $"正在读取 {targets.Count} 个工坊条目的标题…";
 
             try
@@ -1166,8 +1595,14 @@ namespace L4D2ModManager
             }
             finally
             {
-                BtnWorkshopTitles.IsEnabled = true;
+                SetWorkshopTitleButtonsEnabled(true);
             }
+        }
+
+        private void SetWorkshopTitleButtonsEnabled(bool enabled)
+        {
+            if (BtnWorkshopTitles != null) BtnWorkshopTitles.IsEnabled = enabled;
+            if (BtnWorkshopTitlesTop != null) BtnWorkshopTitlesTop.IsEnabled = enabled;
         }
 
         private static string DescribeNetError(Exception ex)
@@ -1198,14 +1633,14 @@ namespace L4D2ModManager
             }
         }
 
-        private void OnEnableSelected(object sender, RoutedEventArgs e)
+        private void OnToggleModState(object sender, RoutedEventArgs e)
         {
-            if (ModList.SelectedItem is ModItem m) m.Enabled = true;
-        }
-
-        private void OnDisableSelected(object sender, RoutedEventArgs e)
-        {
-            if (ModList.SelectedItem is ModItem m) m.Enabled = false;
+            if (ModList.SelectedItem is not ModItem m) return;
+            bool target = !m.EffectiveEnabled;
+            m.PendingEnabled = null;   // 单条操作立即生效，不再等批量保存
+            m.Enabled = target;
+            UpdateDetailButtons();
+            UpdatePendingBar();
         }
 
         private void OnDeleteMod(object sender, RoutedEventArgs e)
@@ -1248,11 +1683,6 @@ namespace L4D2ModManager
         }
 
         // ================= 外观（主题 / 背景） =================
-
-        private void OnAppearance(object sender, RoutedEventArgs e)
-        {
-            AppearancePopup.IsOpen = true;
-        }
 
         private void ApplyTheme(bool dark)
         {
@@ -1318,7 +1748,7 @@ namespace L4D2ModManager
         {
             if (_loadingUi || _settings == null) return;
             _settings.BackgroundBlur = SliderBlur.Value;
-            _settings.BackgroundOpacity = SliderOpacity.Value;
+            _settings.BackgroundOpacity = 100 - SliderOpacity.Value;
             ApplyBackgroundSettings(save: false);
         }
 
@@ -1419,10 +1849,16 @@ namespace L4D2ModManager
             return null;
         }
 
-        private async void OnLocalizeSelected(object sender, RoutedEventArgs e)
+        private async void OnToggleModMode(object sender, RoutedEventArgs e)
         {
-            if (!(ModList.SelectedItem is ModItem m)) return;
+            if (ModList.SelectedItem is not ModItem m) return;
 
+            if (ModLocalizedState(m) == true) await RestoreWorkshopModeAsync(m);
+            else await LocalizeSelectedAsync(m);
+        }
+
+        private async System.Threading.Tasks.Task LocalizeSelectedAsync(ModItem m)
+        {
             string error = await TryLocalizeModAsync(m);
             if (error != null)
             {
@@ -1437,9 +1873,9 @@ namespace L4D2ModManager
             StatusText.Text = "已切换为 addons 直读：" + m.DisplayName;
         }
 
-        private async void OnRestoreWorkshopMode(object sender, RoutedEventArgs e)
+        private async System.Threading.Tasks.Task RestoreWorkshopModeAsync(ModItem m)
         {
-            if (!(ModList.SelectedItem is ModItem m) || _addonList == null) return;
+            if (_addonList == null) return;
 
             _addonList.SetWorkshopMode(m.FileName);
             string backup = _addonList.Save(!_backupDone);

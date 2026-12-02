@@ -7,6 +7,7 @@
     <SolidColorBrush x:Key="BrushPanel" Color="#B8FFFFFF"/>
     <SolidColorBrush x:Key="BrushPanel2" Color="#CCFFFFFF"/>
     <SolidColorBrush x:Key="BrushEditorBg" Color="#E6FFFFFF"/>
+    <SolidColorBrush x:Key="BrushMenuBg" Color="#FFFFFF"/>
     <SolidColorBrush x:Key="BrushBorder" Color="#C9CFD8"/>
     <SolidColorBrush x:Key="BrushText" Color="#1A1D22"/>
     <SolidColorBrush x:Key="BrushSub" Color="#55606C"/>
